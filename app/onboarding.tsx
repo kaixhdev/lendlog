@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStorage } from "@/context/StorageContext";
 import { ThemePreference, useThemeContext } from "@/context/ThemeContext";
 import { useColors } from "@/hooks/useColors";
+import { requestNotificationPermission } from "@/lib/notifications";
 
 const CURRENCY_OPTIONS = [
   { symbol: "₹", name: "INR - Indian Rupee", desc: "Default for India" },
@@ -80,6 +81,7 @@ export default function OnboardingScreen() {
 
   const handleFinish = async () => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    await requestNotificationPermission();
     await completeOnboarding({
       profileName: profileName.trim() || "Friend",
       currency: effectiveCurrency,

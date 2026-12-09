@@ -19,6 +19,30 @@ function ensureHandler() {
   });
 }
 
+/** Request notification permission (used during first-time setup or when scheduling reminders). */
+export async function requestNotificationPermission(): Promise<boolean> {
+  if (Platform.OS === "web") return false;
+  ensureHandler();
+  try {
+    const existing = await Notifications.getPermissionsAsync();
+    let status = existing.status;
+    if (status !== "granted") {
+      const req = await Notifications.requestPermissionsAsync();
+      status = req.status;
+    }
+    if (status !== "granted") return false;
+    if (Platform.OS === "android") {
+      await Notifications.setNotificationChannelAsync("due-reminders", {
+        name: "Due Date Reminders",
+        importance: Notifications.AndroidImportance.HIGH,
+      });
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Cancel stale due-date reminders and schedule notifications for active due records. */
 export async function syncDueReminders(records: Record[], currency: string): Promise<void> {
   if (Platform.OS === "web") return;
@@ -37,20 +61,8 @@ export async function syncDueReminders(records: Record[], currency: string): Pro
 
   if (specs.length === 0) return;
 
-  const existing = await Notifications.getPermissionsAsync();
-  let status = existing.status;
-  if (status !== "granted") {
-    const req = await Notifications.requestPermissionsAsync();
-    status = req.status;
-  }
-  if (status !== "granted") return;
-
-  if (Platform.OS === "android") {
-    await Notifications.setNotificationChannelAsync("due-reminders", {
-      name: "Due Date Reminders",
-      importance: Notifications.AndroidImportance.HIGH,
-    });
-  }
+  const granted = await requestNotificationPermission();
+  if (!granted) return;
 
   await Promise.all(
     specs.map((spec) =>

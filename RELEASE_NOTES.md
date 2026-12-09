@@ -2,7 +2,7 @@
 
 ## What's New
 - **In-App Update Check & Prompt:** LendLog now checks GitHub Releases on launch and shows an **Update Available** pop-up with release notes and a direct **Update Now** button to open the release page.
-- **Due-Date Notification Reminders:** Added local 9:00 AM reminders on the due date for unsettled records (`expo-notifications`), automatically rescheduled or canceled when payments are logged or records are settled.
+- **Due-Date Notification Reminders:** Added local 9:00 AM reminders on the due date for unsettled records (`expo-notifications`), requesting notification permission during first-time setup and automatically rescheduling or canceling when payments are logged or records are settled.
 - **Overdue Tracking & Filter:** Past-due unsettled records now display a red `OVERDUE` badge and can be filtered with the new **Overdue** chip in Transactions.
 - **Settings Inside Profile:** Moved Currency, Appearance, Backup & Restore, Setup Wizard, and Danger Zone into a dedicated **Settings** modal (gear icon) inside Profile, ordered **Data Summary → Settings → About**.
 
