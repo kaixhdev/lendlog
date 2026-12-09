@@ -7,16 +7,9 @@ import { PieChart } from "@/components/PieChart";
 import { StatCard } from "@/components/StatCard";
 import { useStorage } from "@/context/StorageContext";
 import { useColors } from "@/hooks/useColors";
+import { formatAmount } from "@/lib/format";
 
-function fmt(n: number, currency: string) {
-  if (Math.abs(n) >= 100000) return `${currency}${(Math.abs(n) / 100000).toFixed(1)}L`;
-  if (Math.abs(n) >= 1000) return `${currency}${(Math.abs(n) / 1000).toFixed(1)}K`;
-  const hasDecimals = n % 1 !== 0;
-  return `${currency}${Math.abs(n).toLocaleString("en-IN", {
-    minimumFractionDigits: hasDecimals ? 2 : 0,
-    maximumFractionDigits: 2,
-  })}`;
-}
+const fmt = (n: number, currency: string) => formatAmount(n, currency, true);
 
 export default function AnalyticsScreen() {
   const c = useColors();

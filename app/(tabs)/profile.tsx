@@ -9,9 +9,11 @@ import * as Sharing from "expo-sharing";
 import React, { useEffect, useState } from "react";
 import {
   Alert,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Switch,
   Text,
@@ -38,8 +40,10 @@ export default function ProfileScreen() {
   const [backingUp, setBackingUp] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
 
   const topPad = Platform.OS === "web" ? 60 : insets.top;
+  const modalTopPad = Math.max(insets.top, Platform.OS === "android" ? (StatusBar.currentHeight || 28) : 20);
 
   useEffect(() => {
     setName(settings.profileName);
@@ -63,7 +67,19 @@ export default function ProfileScreen() {
     });
     if (!result.canceled && result.assets[0]) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      await saveSettings({ profilePhoto: result.assets[0].uri });
+      let photoUri = result.assets[0].uri;
+      if (Platform.OS !== "web") {
+        try {
+          const ext = photoUri.split(".").pop()?.split("?")[0] || "jpg";
+          const dest = new File(Paths.document, `profile_photo.${ext}`);
+          if (dest.exists) dest.delete();
+          new File(photoUri).copy(dest);
+          photoUri = dest.uri;
+        } catch {
+          // fallback to picked URI if copy fails
+        }
+      }
+      await saveSettings({ profilePhoto: photoUri });
     }
   };
 
@@ -108,19 +124,27 @@ export default function ProfileScreen() {
         URL.revokeObjectURL(url);
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       } else {
-        // Native: write to document directory then share
-        const file = new File(Paths.document, filename);
+        // Native: write to cache directory, share, then remove temporary plaintext file
+        const file = new File(Paths.cache, filename);
         file.create({ overwrite: true });
         file.write(payload);
         const canShare = await Sharing.isAvailableAsync();
         if (canShare) {
-          await Sharing.shareAsync(file.uri, {
-            mimeType: "application/json",
-            dialogTitle: "Save LendLog Backup",
-            UTI: "public.json",
-          });
+          try {
+            await Sharing.shareAsync(file.uri, {
+              mimeType: "application/json",
+              dialogTitle: "Save LendLog Backup",
+              UTI: "public.json",
+            });
+          } finally {
+            try { file.delete(); } catch {}
+          }
         } else {
-          Alert.alert("Backup saved", `File saved to:\n${file.uri}`);
+          const persistent = new File(Paths.document, filename);
+          persistent.create({ overwrite: true });
+          persistent.write(payload);
+          try { file.delete(); } catch {}
+          Alert.alert("Backup saved", `File saved to:\n${persistent.uri}`);
         }
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       }
@@ -142,13 +166,19 @@ export default function ProfileScreen() {
         input.type = "file";
         input.accept = ".json,application/json";
         input.onchange = async (e) => {
-          const file = (e.target as HTMLInputElement).files?.[0];
-          if (!file) return;
-          const text = await file.text();
-          parseAndConfirmRestore(text);
+          try {
+            const file = (e.target as HTMLInputElement).files?.[0];
+            if (!file) return;
+            const text = await file.text();
+            await parseAndConfirmRestore(text);
+          } catch {
+            window.alert("Could not read the backup file.");
+          } finally {
+            setRestoring(false);
+          }
         };
+        input.oncancel = () => setRestoring(false);
         input.click();
-        setRestoring(false);
         return;
       }
 
@@ -174,16 +204,25 @@ export default function ProfileScreen() {
     }
   };
 
-  const parseAndConfirmRestore = (content: string) => {
+  const parseAndConfirmRestore = async (content: string) => {
     try {
       const data = JSON.parse(content.trim()) as { records?: unknown[]; settings?: Record<string, unknown> };
       if (!Array.isArray(data.records)) {
-        Alert.alert("Invalid backup", "This file is not a valid LendLog backup.");
+        if (Platform.OS === "web") window.alert("This file is not a valid LendLog backup.");
+        else Alert.alert("Invalid backup", "This file is not a valid LendLog backup.");
+        return;
+      }
+      const msg = `This will replace ALL current data with ${data.records.length} record${data.records.length !== 1 ? "s" : ""} from the backup. This cannot be undone.`;
+      if (Platform.OS === "web") {
+        if (window.confirm(msg)) {
+          await restoreData(data.records as never, data.settings ?? {});
+          window.alert("Your data has been restored successfully.");
+        }
         return;
       }
       Alert.alert(
         "Restore data?",
-        `This will replace ALL current data with ${data.records.length} record${data.records.length !== 1 ? "s" : ""} from the backup. This cannot be undone.`,
+        msg,
         [
           { text: "Cancel", style: "cancel" },
           {
@@ -198,7 +237,8 @@ export default function ProfileScreen() {
         ],
       );
     } catch {
-      Alert.alert("Invalid JSON", "Could not parse the backup file.");
+      if (Platform.OS === "web") window.alert("Could not parse the backup file.");
+      else Alert.alert("Invalid JSON", "Could not parse the backup file.");
     }
   };
 
@@ -277,89 +317,6 @@ export default function ProfileScreen() {
         )}
       </View>
 
-      {/* Currency */}
-      <Section title="CURRENCY" c={c}>
-        <Text style={[styles.label, { color: c.text3, fontFamily: "Inter_500Medium" }]}>SYMBOL</Text>
-        <View style={styles.inlineRow}>
-          <TextInput
-            value={currency}
-            onChangeText={setCurrency}
-            style={[styles.inlineInput, { color: c.text, borderColor: c.border, backgroundColor: c.card2, fontFamily: "Inter_400Regular" }]}
-            placeholder="Rs."
-            placeholderTextColor={c.text3}
-            maxLength={5}
-            returnKeyType="done"
-            onSubmitEditing={handleSaveCurrency}
-          />
-          <TouchableOpacity style={[styles.inlineBtn, { backgroundColor: c.primary }]} onPress={handleSaveCurrency}>
-            <Text style={[styles.inlineBtnText, { fontFamily: "Inter_700Bold" }]}>Save</Text>
-          </TouchableOpacity>
-        </View>
-      </Section>
-
-      {/* Appearance */}
-      <Section title="APPEARANCE" c={c}>
-        <View style={styles.settingRow}>
-          <View>
-            <Text style={[styles.settingLabel, { color: c.text, fontFamily: "Inter_500Medium" }]}>Dark Mode</Text>
-            <Text style={[styles.settingDesc, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
-              {theme === "dark" ? "Currently dark" : "Currently light"}
-            </Text>
-          </View>
-          <Switch
-            value={theme === "dark"}
-            onValueChange={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); toggleTheme(); }}
-            trackColor={{ false: c.border, true: c.primary }}
-            thumbColor="#fff"
-          />
-        </View>
-      </Section>
-
-      {/* Backup & Restore */}
-      <Section title="BACKUP & RESTORE" c={c}>
-        <Text style={[styles.backupDesc, { color: c.text2, fontFamily: "Inter_400Regular" }]}>
-          Export all your records as a JSON file to keep a backup, or pick a previous backup file to restore your data.
-        </Text>
-
-        {/* Export */}
-        <TouchableOpacity
-          style={[styles.actionRow, { backgroundColor: c.primary + "15", borderColor: c.primary + "40", opacity: backingUp ? 0.6 : 1 }]}
-          onPress={handleBackup}
-          disabled={backingUp}
-        >
-          <View style={[styles.actionIcon, { backgroundColor: c.primary + "25" }]}>
-            <Feather name="upload" size={18} color={c.primary} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.actionLabel, { color: c.primary, fontFamily: "Inter_600SemiBold" }]}>
-              {backingUp ? "Exporting…" : "Export Backup"}
-            </Text>
-            <Text style={[styles.actionDesc, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
-              Save a JSON file with {records.length} record{records.length !== 1 ? "s" : ""}
-            </Text>
-          </View>
-          <Feather name="share" size={16} color={c.primary} />
-        </TouchableOpacity>
-
-        {/* Import */}
-        <TouchableOpacity
-          style={[styles.actionRow, { backgroundColor: c.blue + "15", borderColor: c.blue + "40", opacity: restoring ? 0.6 : 1 }]}
-          onPress={handleRestore}
-          disabled={restoring}
-        >
-          <View style={[styles.actionIcon, { backgroundColor: c.blue + "25" }]}>
-            <Feather name="download" size={18} color={c.blue} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.actionLabel, { color: c.blue, fontFamily: "Inter_600SemiBold" }]}>
-              {restoring ? "Opening…" : "Import & Restore"}
-            </Text>
-            <Text style={[styles.actionDesc, { color: c.text3, fontFamily: "Inter_400Regular" }]}>Pick a backup .json file from your device</Text>
-          </View>
-          <Feather name="folder" size={16} color={c.blue} />
-        </TouchableOpacity>
-      </Section>
-
       {/* Data summary */}
       <Section title="DATA SUMMARY" c={c}>
         <View style={styles.dataGrid}>
@@ -377,21 +334,22 @@ export default function ProfileScreen() {
         </View>
       </Section>
 
-      {/* Danger zone */}
-      <Section title="DANGER ZONE" c={c}>
+      {/* Settings */}
+      <Section title="SETTINGS" c={c}>
         <TouchableOpacity
-          style={[styles.actionRow, { backgroundColor: confirmClear ? c.danger + "30" : c.danger + "15", borderColor: confirmClear ? c.danger : c.danger + "40" }]}
-          onPress={handleClearAll}
+          style={[styles.actionRow, { backgroundColor: c.card2, borderColor: c.border }]}
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            setShowSettings(true);
+          }}
+          accessibilityLabel="Open Settings"
         >
-          <View style={[styles.actionIcon, { backgroundColor: c.danger + "25" }]}>
-            <Feather name={confirmClear ? "alert-triangle" : "trash-2"} size={18} color={c.danger} />
+          <View style={[styles.actionIcon, { backgroundColor: c.primary + "20" }]}>
+            <Feather name="settings" size={18} color={c.primary} />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={[styles.actionLabel, { color: c.danger, fontFamily: "Inter_600SemiBold" }]}>
-              {confirmClear ? "Tap again to confirm" : "Clear All Data"}
-            </Text>
-            <Text style={[styles.actionDesc, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
-              {confirmClear ? "This cannot be undone — all records will be deleted" : "Permanently delete all lending records"}
+            <Text style={[styles.actionLabel, { color: c.text, fontFamily: "Inter_600SemiBold", marginBottom: 0 }]}>
+              Settings
             </Text>
           </View>
         </TouchableOpacity>
@@ -405,35 +363,169 @@ export default function ProfileScreen() {
           </View>
           <View style={{ flex: 1 }}>
             <Text style={[styles.aboutName, { color: c.text, fontFamily: "Inter_700Bold" }]}>LendLog</Text>
-            <Text style={[styles.aboutVersion, { color: c.text3, fontFamily: "Inter_400Regular" }]}>Version 1.0.3</Text>
+            <Text style={[styles.aboutVersion, { color: c.text3, fontFamily: "Inter_400Regular" }]}>Version 1.0.5</Text>
           </View>
         </View>
         <Text style={[styles.aboutDesc, { color: c.text2, fontFamily: "Inter_400Regular" }]}>
           A personal lending tracker to keep tab of money you lend or borrow from friends and family.
         </Text>
-
-        <TouchableOpacity
-          style={[styles.actionRow, { backgroundColor: c.card2, borderColor: c.border, marginTop: 4 }]}
-          onPress={() => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            router.push("/onboarding");
-          }}
-          accessibilityLabel="Re-run Setup Wizard"
-        >
-          <View style={[styles.actionIcon, { backgroundColor: c.primary + "20" }]}>
-            <Feather name="compass" size={18} color={c.primary} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.actionLabel, { color: c.text, fontFamily: "Inter_600SemiBold" }]}>
-              Re-run Setup Wizard
-            </Text>
-            <Text style={[styles.actionDesc, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
-              Step-by-step currency, theme, and profile setup
-            </Text>
-          </View>
-          <Feather name="chevron-right" size={16} color={c.text3} />
-        </TouchableOpacity>
       </Section>
+
+      {/* Settings Modal */}
+      <Modal
+        visible={showSettings}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setShowSettings(false)}
+      >
+        <View style={[styles.container, { backgroundColor: c.background }]}>
+          <View style={[styles.modalHeader, { paddingTop: modalTopPad + 12, paddingBottom: 14, borderBottomColor: c.border }]}>
+            <TouchableOpacity
+              onPress={() => setShowSettings(false)}
+              style={styles.modalCloseBtn}
+              activeOpacity={0.7}
+              accessibilityLabel="Close Settings"
+            >
+              <Feather name="x" size={24} color={c.text} />
+            </TouchableOpacity>
+            <Text style={[styles.modalTitle, { color: c.text, fontFamily: "Inter_700Bold" }]}>Settings</Text>
+            <View style={{ width: 48 }} />
+          </View>
+
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={[styles.content, { paddingTop: 16, paddingBottom: insets.bottom + 40 }]}
+            showsVerticalScrollIndicator={false}
+          >
+            {/* Currency */}
+            <Section title="CURRENCY" c={c}>
+              <Text style={[styles.label, { color: c.text3, fontFamily: "Inter_500Medium" }]}>SYMBOL</Text>
+              <View style={styles.inlineRow}>
+                <TextInput
+                  value={currency}
+                  onChangeText={setCurrency}
+                  style={[styles.inlineInput, { color: c.text, borderColor: c.border, backgroundColor: c.card2, fontFamily: "Inter_400Regular" }]}
+                  placeholder="Rs."
+                  placeholderTextColor={c.text3}
+                  maxLength={5}
+                  returnKeyType="done"
+                  onSubmitEditing={handleSaveCurrency}
+                />
+                <TouchableOpacity style={[styles.inlineBtn, { backgroundColor: c.primary }]} onPress={handleSaveCurrency}>
+                  <Text style={[styles.inlineBtnText, { fontFamily: "Inter_700Bold" }]}>Save</Text>
+                </TouchableOpacity>
+              </View>
+            </Section>
+
+            {/* Appearance */}
+            <Section title="APPEARANCE" c={c}>
+              <View style={styles.settingRow}>
+                <View>
+                  <Text style={[styles.settingLabel, { color: c.text, fontFamily: "Inter_500Medium" }]}>Dark Mode</Text>
+                  <Text style={[styles.settingDesc, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
+                    {theme === "dark" ? "Currently dark" : "Currently light"}
+                  </Text>
+                </View>
+                <Switch
+                  value={theme === "dark"}
+                  onValueChange={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); toggleTheme(); }}
+                  trackColor={{ false: c.border, true: c.primary }}
+                  thumbColor="#fff"
+                />
+              </View>
+            </Section>
+
+            {/* Backup & Restore */}
+            <Section title="BACKUP & RESTORE" c={c}>
+              <Text style={[styles.backupDesc, { color: c.text2, fontFamily: "Inter_400Regular" }]}>
+                Export all your records as a JSON file to keep a backup, or pick a previous backup file to restore your data.
+              </Text>
+
+              <TouchableOpacity
+                style={[styles.actionRow, { backgroundColor: c.primary + "15", borderColor: c.primary + "40", opacity: backingUp ? 0.6 : 1 }]}
+                onPress={handleBackup}
+                disabled={backingUp}
+              >
+                <View style={[styles.actionIcon, { backgroundColor: c.primary + "25" }]}>
+                  <Feather name="upload" size={18} color={c.primary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.actionLabel, { color: c.primary, fontFamily: "Inter_600SemiBold" }]}>
+                    {backingUp ? "Exporting…" : "Export Backup"}
+                  </Text>
+                  <Text style={[styles.actionDesc, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
+                    Save a JSON file with {records.length} record{records.length !== 1 ? "s" : ""}
+                  </Text>
+                </View>
+                <Feather name="share" size={16} color={c.primary} />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.actionRow, { backgroundColor: c.blue + "15", borderColor: c.blue + "40", opacity: restoring ? 0.6 : 1 }]}
+                onPress={handleRestore}
+                disabled={restoring}
+              >
+                <View style={[styles.actionIcon, { backgroundColor: c.blue + "25" }]}>
+                  <Feather name="download" size={18} color={c.blue} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.actionLabel, { color: c.blue, fontFamily: "Inter_600SemiBold" }]}>
+                    {restoring ? "Opening…" : "Import & Restore"}
+                  </Text>
+                  <Text style={[styles.actionDesc, { color: c.text3, fontFamily: "Inter_400Regular" }]}>Pick a backup .json file from your device</Text>
+                </View>
+                <Feather name="folder" size={16} color={c.blue} />
+              </TouchableOpacity>
+            </Section>
+
+            {/* Setup */}
+            <Section title="SETUP" c={c}>
+              <TouchableOpacity
+                style={[styles.actionRow, { backgroundColor: c.card2, borderColor: c.border }]}
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  setShowSettings(false);
+                  router.push("/onboarding");
+                }}
+                accessibilityLabel="Re-run Setup Wizard"
+              >
+                <View style={[styles.actionIcon, { backgroundColor: c.primary + "20" }]}>
+                  <Feather name="compass" size={18} color={c.primary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.actionLabel, { color: c.text, fontFamily: "Inter_600SemiBold" }]}>
+                    Re-run Setup Wizard
+                  </Text>
+                  <Text style={[styles.actionDesc, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
+                    Step-by-step currency, theme, and profile setup
+                  </Text>
+                </View>
+                <Feather name="chevron-right" size={16} color={c.text3} />
+              </TouchableOpacity>
+            </Section>
+
+            {/* Danger zone */}
+            <Section title="DANGER ZONE" c={c}>
+              <TouchableOpacity
+                style={[styles.actionRow, { backgroundColor: confirmClear ? c.danger + "30" : c.danger + "15", borderColor: confirmClear ? c.danger : c.danger + "40" }]}
+                onPress={handleClearAll}
+              >
+                <View style={[styles.actionIcon, { backgroundColor: c.danger + "25" }]}>
+                  <Feather name={confirmClear ? "alert-triangle" : "trash-2"} size={18} color={c.danger} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.actionLabel, { color: c.danger, fontFamily: "Inter_600SemiBold" }]}>
+                    {confirmClear ? "Tap again to confirm" : "Clear All Data"}
+                  </Text>
+                  <Text style={[styles.actionDesc, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
+                    {confirmClear ? "This cannot be undone — all records will be deleted" : "Permanently delete all lending records"}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            </Section>
+          </ScrollView>
+        </View>
+      </Modal>
     </ScrollView>
   );
 }
@@ -497,4 +589,7 @@ const styles = StyleSheet.create({
   aboutName: { fontSize: 18 },
   aboutVersion: { fontSize: 13 },
   aboutDesc: { fontSize: 14, lineHeight: 20 },
+  modalHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, borderBottomWidth: 1 },
+  modalCloseBtn: { width: 48, height: 48, alignItems: "center", justifyContent: "center", borderRadius: 24 },
+  modalTitle: { fontSize: 19 },
 });

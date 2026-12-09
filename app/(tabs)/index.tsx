@@ -1,4 +1,5 @@
 import { Feather } from "@expo/vector-icons";
+import Constants from "expo-constants";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
@@ -12,19 +13,14 @@ import { AddRecordModal } from "@/components/AddRecordModal";
 import { FadeInView } from "@/components/FadeInView";
 import { RecordCard } from "@/components/RecordCard";
 import { StatCard } from "@/components/StatCard";
+import { UpdateModal } from "@/components/UpdateModal";
 import { useStorage } from "@/context/StorageContext";
 import { useColors } from "@/hooks/useColors";
+import { formatAmount } from "@/lib/format";
+import { GITHUB_LATEST_RELEASE_API, parseLatestRelease, type ReleaseInfo } from "@/lib/updateCheck";
 import type { Record } from "@/types";
 
-function fmt(n: number, currency: string) {
-  if (Math.abs(n) >= 100000) return `${currency}${(Math.abs(n) / 100000).toFixed(1)}L`;
-  if (Math.abs(n) >= 1000) return `${currency}${(Math.abs(n) / 1000).toFixed(1)}K`;
-  const hasDecimals = n % 1 !== 0;
-  return `${currency}${Math.abs(n).toLocaleString("en-IN", {
-    minimumFractionDigits: hasDecimals ? 2 : 0,
-    maximumFractionDigits: 2,
-  })}`;
-}
+const fmt = (n: number, currency: string) => formatAmount(n, currency, true);
 
 export default function HomeScreen() {
   const c = useColors();
@@ -54,6 +50,36 @@ export default function HomeScreen() {
   const [openPayment, setOpenPayment] = useState(false);
   const [showFabMenu, setShowFabMenu] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [updateRelease, setUpdateRelease] = useState<ReleaseInfo | null>(null);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const currentVersion = Constants.expoConfig?.version ?? "1.0.3";
+
+  React.useEffect(() => {
+    if (loading || !hasCompletedOnboarding) return;
+    let cancelled = false;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    fetch(GITHUB_LATEST_RELEASE_API, {
+      headers: { Accept: "application/vnd.github+json" },
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (cancelled || !json) return;
+        const rel = parseLatestRelease(json, currentVersion);
+        if (rel) {
+          setUpdateRelease(rel);
+          setShowUpdateModal(true);
+        }
+      })
+      .catch(() => {})
+      .finally(() => clearTimeout(timer));
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [loading, hasCompletedOnboarding, currentVersion]);
 
   const summary = getSummary();
   const currency = settings.currency;
@@ -233,15 +259,15 @@ export default function HomeScreen() {
         editRecord={editRecord}
         openPayment={openPayment}
       />
+
+      <UpdateModal
+        visible={showUpdateModal}
+        currentVersion={currentVersion}
+        release={updateRelease}
+        onDismiss={() => setShowUpdateModal(false)}
+      />
     </FadeInView>
   );
-}
-
-function getGreeting() {
-  const h = new Date().getHours();
-  if (h < 12) return "morning";
-  if (h < 17) return "afternoon";
-  return "evening";
 }
 
 const styles = StyleSheet.create({

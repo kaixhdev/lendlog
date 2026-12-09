@@ -2,8 +2,13 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags:
       - 'v*'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -19,7 +24,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - name: Set up JDK 21
@@ -28,12 +33,47 @@ jobs:
           distribution: temurin
           java-version: 21
 
-
       - name: Install dependencies
         run: npm ci
 
       - name: Run TypeScript typecheck
         run: npm run typecheck
+
+      - name: Run unit tests
+        run: npm test --if-present
+
+      - name: Resolve release tag
+        id: meta
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            echo "tag=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+          else
+            VERSION=$(node -p "require('./app.json').expo.version")
+            echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Prepare signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.LENDLOG_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.LENDLOG_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.LENDLOG_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.LENDLOG_KEY_PASSWORD }}
+        run: |
+          KS_PATH="${{ runner.temp }}/release.jks"
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$KS_PATH"
+            echo "LENDLOG_KEYSTORE_FILE=$KS_PATH" >> "$GITHUB_ENV"
+            echo "LENDLOG_KEYSTORE_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+            echo "LENDLOG_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "LENDLOG_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+          else
+            RAND_PASS=$(openssl rand -hex 16)
+            keytool -genkeypair -v -keystore "$KS_PATH" -alias lendlog -keyalg RSA -keysize 2048 -validity 365 -storepass "$RAND_PASS" -keypass "$RAND_PASS" -dname "CN=LendLog CI, O=LendLog, C=IN"
+            echo "LENDLOG_KEYSTORE_FILE=$KS_PATH" >> "$GITHUB_ENV"
+            echo "LENDLOG_KEYSTORE_PASSWORD=$RAND_PASS" >> "$GITHUB_ENV"
+            echo "LENDLOG_KEY_ALIAS=lendlog" >> "$GITHUB_ENV"
+            echo "LENDLOG_KEY_PASSWORD=$RAND_PASS" >> "$GITHUB_ENV"
+          fi
 
       - name: Build release APK
         working-directory: android
@@ -44,13 +84,15 @@ jobs:
       - name: Prepare Release Artifacts
         run: |
           mkdir -p release-artifacts
-          cp android/app/build/outputs/apk/release/app-release.apk release-artifacts/LendLog-${{ github.ref_name }}.apk 2>/dev/null || cp android/app/build/outputs/apk/release/*.apk release-artifacts/LendLog-${{ github.ref_name }}.apk
+          TAG="${{ steps.meta.outputs.tag }}"
+          cp android/app/build/outputs/apk/release/app-release.apk "release-artifacts/LendLog-${TAG}.apk" 2>/dev/null || cp android/app/build/outputs/apk/release/*.apk "release-artifacts/LendLog-${TAG}.apk"
           cd release-artifacts
-          sha256sum LendLog-${{ github.ref_name }}.apk > SHA256SUMS.txt
+          sha256sum "LendLog-${TAG}.apk" > SHA256SUMS.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.meta.outputs.tag }}
           files: |
             release-artifacts/*
           draft: false

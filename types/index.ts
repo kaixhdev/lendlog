@@ -55,5 +55,5 @@ export interface AppSettings {
   hasCompletedOnboarding?: boolean;
 }
 
-export type FilterType = "all" | "lent" | "borrowed" | "pending" | "settled";
+export type FilterType = "all" | "lent" | "borrowed" | "pending" | "overdue" | "settled";
 export type SortType = "newest" | "oldest" | "highest" | "lowest";

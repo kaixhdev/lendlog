@@ -2,7 +2,7 @@
   "expo": {
     "name": "LendLog",
     "slug": "lendlog",
-    "version": "1.0.3",
+    "version": "1.0.5",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "lendlog",
@@ -19,14 +19,15 @@
     },
     "android": {
       "package": "com.lendlog.app",
-      "versionCode": 4,
+      "versionCode": 6,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/icon.png",
         "backgroundColor": "#0A0A0A"
       },
       "permissions": [
         "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.READ_MEDIA_IMAGES"
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.POST_NOTIFICATIONS"
       ],
       "blockedPermissions": [
         "android.permission.RECORD_AUDIO",
@@ -41,6 +42,7 @@
       "expo-router",
       "expo-font",
       "expo-web-browser",
+      "expo-notifications",
       [
         "expo-image-picker",
         {

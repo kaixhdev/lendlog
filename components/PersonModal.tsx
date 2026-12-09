@@ -5,6 +5,7 @@ import { Alert, Modal, Platform, Pressable, ScrollView, StatusBar, StyleSheet, T
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { useStorage } from "@/context/StorageContext";
+import { formatAmount } from "@/lib/format";
 import type { PersonStats, Record } from "@/types";
 
 interface Props {
@@ -14,13 +15,7 @@ interface Props {
   onEditRecord: (record: Record) => void;
 }
 
-function fmt(n: number, currency: string) {
-  const hasDecimals = n % 1 !== 0;
-  return `${currency}${Math.abs(n).toLocaleString("en-IN", {
-    minimumFractionDigits: hasDecimals ? 2 : 0,
-    maximumFractionDigits: 2,
-  })}`;
-}
+const fmt = (n: number, currency: string) => formatAmount(n, currency, false);
 
 export function PersonModal({ person, visible, onClose, onEditRecord }: Props) {
   const c = useColors();
@@ -177,7 +172,7 @@ export function PersonModal({ person, visible, onClose, onEditRecord }: Props) {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, borderBottomWidth: 1 },
-  iconBtn: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
+  iconBtn: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
   headerTitle: { fontSize: 18 },
   body: { padding: 16, gap: 12 },
   netCard: { borderRadius: 16, borderWidth: 1, padding: 20, alignItems: "center", gap: 4 },

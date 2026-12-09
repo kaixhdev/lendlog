@@ -92,8 +92,8 @@ android {
         applicationId 'com.lendlog.app'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 4
-        versionName "1.0.3"
+        versionCode 6
+        versionName "1.0.5"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
 
@@ -110,15 +110,24 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        release {
+            def ksFile = System.getenv("LENDLOG_KEYSTORE_FILE") ?: findProperty("lendlog.keystore.file")
+            if (ksFile) {
+                storeFile file(ksFile)
+                storePassword System.getenv("LENDLOG_KEYSTORE_PASSWORD") ?: findProperty("lendlog.keystore.password")
+                keyAlias System.getenv("LENDLOG_KEY_ALIAS") ?: findProperty("lendlog.key.alias")
+                keyPassword System.getenv("LENDLOG_KEY_PASSWORD") ?: findProperty("lendlog.key.password")
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            if (signingConfigs.release.storeFile != null) {
+                signingConfig signingConfigs.release
+            }
             def enableShrinkResources = findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'
             shrinkResources enableShrinkResources.toBoolean()
             minifyEnabled enableMinifyInReleaseBuilds

@@ -5,7 +5,6 @@ import {
   Inter_700Bold,
   useFonts,
 } from "@expo-google-fonts/inter";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import React, { useEffect } from "react";
@@ -31,8 +30,6 @@ if (Platform.OS === "web" && typeof window !== "undefined") {
     }
   });
 }
-
-const queryClient = new QueryClient();
 
 function RootLayoutNav() {
   return (
@@ -64,13 +61,11 @@ export default function RootLayout() {
       <ErrorBoundary>
         <ThemeProvider>
           <StorageProvider>
-            <QueryClientProvider client={queryClient}>
-              <GestureHandlerRootView style={{ flex: 1 }}>
-                <KeyboardProvider>
-                  <RootLayoutNav />
-                </KeyboardProvider>
-              </GestureHandlerRootView>
-            </QueryClientProvider>
+            <GestureHandlerRootView style={{ flex: 1 }}>
+              <KeyboardProvider>
+                <RootLayoutNav />
+              </KeyboardProvider>
+            </GestureHandlerRootView>
           </StorageProvider>
         </ThemeProvider>
       </ErrorBoundary>

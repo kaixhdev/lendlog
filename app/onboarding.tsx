@@ -793,8 +793,8 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   backBtn: {
-    width: 38,
-    height: 38,
+    width: 48,
+    height: 48,
     borderRadius: 12,
     borderWidth: 1,
     alignItems: "center",
@@ -820,8 +820,11 @@ const styles = StyleSheet.create({
     borderRadius: 2,
   },
   skipBtn: {
+    minWidth: 48,
+    minHeight: 48,
+    alignItems: "center",
+    justifyContent: "center",
     paddingHorizontal: 8,
-    paddingVertical: 6,
   },
   skipBtnText: {
     fontSize: 13,

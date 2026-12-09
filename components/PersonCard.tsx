@@ -3,6 +3,7 @@ import * as Haptics from "expo-haptics";
 import React, { useEffect, useRef } from "react";
 import { Animated, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useColors } from "@/hooks/useColors";
+import { formatAmount } from "@/lib/format";
 import type { PersonStats } from "@/types";
 
 interface Props {
@@ -12,13 +13,7 @@ interface Props {
   onLongPress: (person: PersonStats) => void;
 }
 
-function fmt(n: number, currency: string) {
-  const hasDecimals = n % 1 !== 0;
-  return `${currency}${Math.abs(n).toLocaleString("en-IN", {
-    minimumFractionDigits: hasDecimals ? 2 : 0,
-    maximumFractionDigits: 2,
-  })}`;
-}
+const fmt = (n: number, currency: string) => formatAmount(n, currency, false);
 
 export function PersonCard({ person, currency, onTap, onLongPress }: Props) {
   const c = useColors();

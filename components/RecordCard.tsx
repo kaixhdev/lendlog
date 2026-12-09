@@ -3,6 +3,8 @@ import * as Haptics from "expo-haptics";
 import React, { useEffect, useRef } from "react";
 import { Animated, Pressable, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useColors } from "@/hooks/useColors";
+import { formatAmount } from "@/lib/format";
+import { isRecordOverdue } from "@/lib/ledger";
 import type { Record } from "@/types";
 
 interface Props {
@@ -14,13 +16,7 @@ interface Props {
   onDelete?: (id: string) => void;
 }
 
-function fmt(n: number, currency: string) {
-  const hasDecimals = n % 1 !== 0;
-  return `${currency}${n.toLocaleString("en-IN", {
-    minimumFractionDigits: hasDecimals ? 2 : 0,
-    maximumFractionDigits: 2,
-  })}`;
-}
+const fmt = (n: number, currency: string) => formatAmount(n, currency, false);
 
 export function RecordCard({ record, currency, onSettle, onEdit, onPay, onDelete }: Props) {
   const c = useColors();
@@ -28,6 +24,7 @@ export function RecordCard({ record, currency, onSettle, onEdit, onPay, onDelete
   const accentColor = record.type === "lent" ? c.primary : c.danger;
   const remaining = record.amount - record.paid_amount;
   const progressPct = record.amount > 0 ? Math.min(record.paid_amount / record.amount, 1) : 0;
+  const overdue = isRecordOverdue(record);
 
   useEffect(() => {
     try {
@@ -52,6 +49,7 @@ export function RecordCard({ record, currency, onSettle, onEdit, onPay, onDelete
     return (
       <TouchableOpacity
         activeOpacity={1}
+        hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
         style={[styles.actionBtn, { backgroundColor: color + "15", borderColor: color + "30" }]}
         onPress={() => {
           tapFade();
@@ -82,8 +80,23 @@ export function RecordCard({ record, currency, onSettle, onEdit, onPay, onDelete
                   </View>
                 )}
                 {!record.settled && record.due_date ? (
-                  <View style={[styles.badge, { backgroundColor: c.orange + "22", borderColor: c.orange + "44" }]}>
-                    <Text style={[styles.badgeText, { color: c.orange, fontFamily: "Inter_500Medium" }]}>Due {record.due_date}</Text>
+                  <View
+                    style={[
+                      styles.badge,
+                      {
+                        backgroundColor: (overdue ? c.danger : c.orange) + "22",
+                        borderColor: (overdue ? c.danger : c.orange) + "44",
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.badgeText,
+                        { color: overdue ? c.danger : c.orange, fontFamily: "Inter_600SemiBold" },
+                      ]}
+                    >
+                      {overdue ? `OVERDUE ${record.due_date}` : `Due ${record.due_date}`}
+                    </Text>
                   </View>
                 ) : null}
               </View>
@@ -160,7 +173,7 @@ const styles = StyleSheet.create({
   progressBar: { height: 4, borderRadius: 2, overflow: "hidden" },
   progressFill: { height: 4, borderRadius: 2 },
   actions: { flexDirection: "row", gap: 6, flexWrap: "wrap", marginTop: 2 },
-  actionBtn: { flexDirection: "row", alignItems: "center", borderRadius: 8, borderWidth: 1, overflow: "hidden" },
-  actionBtnInner: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 6 },
+  actionBtn: { flexDirection: "row", alignItems: "center", minHeight: 38, borderRadius: 8, borderWidth: 1, overflow: "hidden" },
+  actionBtnInner: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 12, paddingVertical: 8 },
   actionText: { fontSize: 12 },
 });

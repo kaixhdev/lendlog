@@ -8,7 +8,14 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { useStorage } from "@/context/StorageContext";
+import { isValidDDMMYYYY, parseRecordDate, todayStr } from "@/lib/ledger";
 import type { Record } from "@/types";
+
+function shiftDateStr(current: string, deltaDays: number): string {
+  const base = (current.trim() && parseRecordDate(current)) || new Date();
+  const next = new Date(base.getFullYear(), base.getMonth(), base.getDate() + deltaDays);
+  return `${String(next.getDate()).padStart(2, "0")}/${String(next.getMonth() + 1).padStart(2, "0")}/${next.getFullYear()}`;
+}
 
 interface Props {
   visible: boolean;
@@ -16,12 +23,6 @@ interface Props {
   initialType?: "lent" | "borrowed";
   editRecord?: Record | null;
   openPayment?: boolean;
-}
-
-function todayStr(offsetDays = 0) {
-  const d = new Date();
-  if (offsetDays !== 0) d.setDate(d.getDate() + offsetDays);
-  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
 }
 
 export function AddRecordModal({ visible, onClose, initialType = "lent", editRecord, openPayment }: Props) {
@@ -79,8 +80,19 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
 
   const handleSave = async () => {
     if (!name.trim()) { Alert.alert("Name required", "Please enter the person's name."); return; }
-    const amt = parseFloat(amount);
-    if (!amount || isNaN(amt) || amt <= 0) { Alert.alert("Valid amount required", "Please enter a positive amount."); return; }
+    const amt = Number(amount.trim());
+    if (!amount.trim() || !Number.isFinite(amt) || amt <= 0) {
+      Alert.alert("Valid amount required", "Please enter a positive finite amount.");
+      return;
+    }
+    if (date.trim() && !isValidDDMMYYYY(date)) {
+      Alert.alert("Invalid date", "Please enter date as DD/MM/YYYY (e.g. 25/12/2026).");
+      return;
+    }
+    if (dueDate.trim() && !isValidDDMMYYYY(dueDate)) {
+      Alert.alert("Invalid due date", "Please enter due date as DD/MM/YYYY.");
+      return;
+    }
     if (isEdit && activeRecord && amt < activeRecord.paid_amount) {
       Alert.alert(
         "Amount too low",
@@ -105,10 +117,14 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
 
   const handleAddPayment = async () => {
     if (!activeRecord) return;
-    const amt = parseFloat(payAmount);
+    const amt = Number(payAmount.trim());
     const remaining = activeRecord.amount - activeRecord.paid_amount;
-    if (!payAmount || isNaN(amt) || amt <= 0) { Alert.alert("Enter valid amount"); return; }
+    if (!payAmount.trim() || !Number.isFinite(amt) || amt <= 0) { Alert.alert("Enter valid amount"); return; }
     if (amt > remaining) { Alert.alert("Amount exceeds remaining balance"); return; }
+    if (payDate.trim() && !isValidDDMMYYYY(payDate)) {
+      Alert.alert("Invalid date", "Please enter payment date as DD/MM/YYYY.");
+      return;
+    }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     await addPayment(activeRecord.id, amt, payNote, payDate);
     setShowPaymentForm(false);
@@ -149,16 +165,18 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
                 style={[styles.typeBtn, type === "lent" && { backgroundColor: c.primary }]}
                 onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setType("lent"); }}
               >
+                <Feather name="arrow-up-right" size={16} color={type === "lent" ? "#000" : c.text2} />
                 <Text style={[styles.typeBtnText, { color: type === "lent" ? "#000" : c.text2, fontFamily: "Inter_700Bold" }]}>
-                  ↗ I Lent
+                  I Lent
                 </Text>
               </Pressable>
               <Pressable
                 style={[styles.typeBtn, type === "borrowed" && { backgroundColor: c.danger }]}
                 onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setType("borrowed"); }}
               >
+                <Feather name="arrow-down-left" size={16} color={type === "borrowed" ? "#fff" : c.text2} />
                 <Text style={[styles.typeBtnText, { color: type === "borrowed" ? "#fff" : c.text2, fontFamily: "Inter_700Bold" }]}>
-                  ↙ I Borrowed
+                  I Borrowed
                 </Text>
               </Pressable>
             </View>
@@ -225,14 +243,30 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
             />
 
             <Text style={[styles.label, { color: c.text2, fontFamily: "Inter_600SemiBold" }]}>DATE (DD/MM/YYYY)</Text>
-            <TextInput
-              placeholder="Leave blank for today"
-              placeholderTextColor={c.text3}
-              value={date}
-              onChangeText={setDate}
-              keyboardType="numeric"
-              style={[styles.input, { backgroundColor: c.card2, borderColor: c.border, color: c.text, fontFamily: "Inter_400Regular" }]}
-            />
+            <View style={styles.dateInputRow}>
+              <TextInput
+                placeholder="Leave blank for today"
+                placeholderTextColor={c.text3}
+                value={date}
+                onChangeText={setDate}
+                keyboardType="numeric"
+                style={[styles.input, { flex: 1, backgroundColor: c.card2, borderColor: c.border, color: c.text, fontFamily: "Inter_400Regular" }]}
+              />
+              <TouchableOpacity
+                accessibilityLabel="Previous day"
+                style={[styles.dateStepBtn, { backgroundColor: c.card, borderColor: c.border }]}
+                onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setDate(shiftDateStr(date, -1)); }}
+              >
+                <Feather name="chevron-left" size={18} color={c.text} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                accessibilityLabel="Next day"
+                style={[styles.dateStepBtn, { backgroundColor: c.card, borderColor: c.border }]}
+                onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setDate(shiftDateStr(date, 1)); }}
+              >
+                <Feather name="chevron-right" size={18} color={c.text} />
+              </TouchableOpacity>
+            </View>
             {/* Quick Date Chips */}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
               {[
@@ -253,14 +287,39 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
             </ScrollView>
 
             <Text style={[styles.label, { color: c.text2, fontFamily: "Inter_600SemiBold" }]}>DUE DATE (optional)</Text>
-            <TextInput
-              placeholder="DD/MM/YYYY"
-              placeholderTextColor={c.text3}
-              value={dueDate}
-              onChangeText={setDueDate}
-              keyboardType="numeric"
-              style={[styles.input, { backgroundColor: c.card2, borderColor: c.border, color: c.text, fontFamily: "Inter_400Regular" }]}
-            />
+            <View style={styles.dateInputRow}>
+              <TextInput
+                placeholder="DD/MM/YYYY"
+                placeholderTextColor={c.text3}
+                value={dueDate}
+                onChangeText={setDueDate}
+                keyboardType="numeric"
+                style={[styles.input, { flex: 1, backgroundColor: c.card2, borderColor: c.border, color: c.text, fontFamily: "Inter_400Regular" }]}
+              />
+              <TouchableOpacity
+                accessibilityLabel="Previous due day"
+                style={[styles.dateStepBtn, { backgroundColor: c.card, borderColor: c.border }]}
+                onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setDueDate(shiftDateStr(dueDate, -1)); }}
+              >
+                <Feather name="chevron-left" size={18} color={c.text} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                accessibilityLabel="Next due day"
+                style={[styles.dateStepBtn, { backgroundColor: c.card, borderColor: c.border }]}
+                onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setDueDate(shiftDateStr(dueDate, 1)); }}
+              >
+                <Feather name="chevron-right" size={18} color={c.text} />
+              </TouchableOpacity>
+              {dueDate.length > 0 && (
+                <TouchableOpacity
+                  accessibilityLabel="Clear due date"
+                  style={[styles.dateStepBtn, { backgroundColor: c.card, borderColor: c.border }]}
+                  onPress={() => setDueDate("")}
+                >
+                  <Feather name="x" size={16} color={c.text3} />
+                </TouchableOpacity>
+              )}
+            </View>
             {/* Quick Due Date Chips */}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
               {[
@@ -396,17 +455,19 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
 const styles = StyleSheet.create({
   container: { flex: 1 },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20, borderBottomWidth: 1 },
-  closeBtn: { width: 40, height: 40, alignItems: "center", justifyContent: "center", borderRadius: 20 },
+  closeBtn: { width: 48, height: 48, alignItems: "center", justifyContent: "center", borderRadius: 24 },
   title: { fontSize: 19 },
   form: { padding: 20, gap: 8 },
   label: { fontSize: 11, letterSpacing: 0.8, marginTop: 8 },
   input: { height: 50, borderRadius: 14, borderWidth: 1, paddingHorizontal: 16, fontSize: 15 },
+  dateInputRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  dateStepBtn: { width: 48, height: 50, borderRadius: 14, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   textarea: { height: 85, paddingTop: 14 },
   chipRow: { flexDirection: "row", gap: 6, paddingVertical: 4 },
   chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   chipText: { fontSize: 12 },
   typeRow: { flexDirection: "row", borderRadius: 14, borderWidth: 1, padding: 4, gap: 4 },
-  typeBtn: { flex: 1, paddingVertical: 12, borderRadius: 10, alignItems: "center" },
+  typeBtn: { flex: 1, flexDirection: "row", gap: 6, paddingVertical: 12, borderRadius: 10, alignItems: "center", justifyContent: "center" },
   typeBtnText: { fontSize: 15 },
   divider: { height: 1, marginVertical: 16 },
   sectionTitle: { fontSize: 17, marginBottom: 8 },

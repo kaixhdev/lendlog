@@ -14,7 +14,6 @@ export default function TabLayout() {
       <Tabs.Screen name="people" />
       <Tabs.Screen name="analytics" />
       <Tabs.Screen name="profile" />
-      <Tabs.Screen name="settings" options={{ href: null }} />
     </Tabs>
   );
 }

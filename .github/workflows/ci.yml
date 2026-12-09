@@ -24,7 +24,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - name: Install dependencies
@@ -47,7 +47,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - name: Set up JDK 21
@@ -59,6 +59,30 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Prepare signing keystore
+        id: sign
+        env:
+          KEYSTORE_B64: ${{ secrets.LENDLOG_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.LENDLOG_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.LENDLOG_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.LENDLOG_KEY_PASSWORD }}
+        run: |
+          KS_PATH="${{ runner.temp }}/release.jks"
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$KS_PATH"
+            echo "LENDLOG_KEYSTORE_FILE=$KS_PATH" >> "$GITHUB_ENV"
+            echo "LENDLOG_KEYSTORE_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+            echo "LENDLOG_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "LENDLOG_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+          else
+            RAND_PASS=$(openssl rand -hex 16)
+            keytool -genkeypair -v -keystore "$KS_PATH" -alias lendlog -keyalg RSA -keysize 2048 -validity 365 -storepass "$RAND_PASS" -keypass "$RAND_PASS" -dname "CN=LendLog CI, O=LendLog, C=IN"
+            echo "LENDLOG_KEYSTORE_FILE=$KS_PATH" >> "$GITHUB_ENV"
+            echo "LENDLOG_KEYSTORE_PASSWORD=$RAND_PASS" >> "$GITHUB_ENV"
+            echo "LENDLOG_KEY_ALIAS=lendlog" >> "$GITHUB_ENV"
+            echo "LENDLOG_KEY_PASSWORD=$RAND_PASS" >> "$GITHUB_ENV"
+          fi
 
       - name: Build release APK
         working-directory: android

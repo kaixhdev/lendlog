@@ -8,6 +8,7 @@ import { FadeInView } from "@/components/FadeInView";
 import { RecordCard } from "@/components/RecordCard";
 import { useStorage } from "@/context/StorageContext";
 import { useColors } from "@/hooks/useColors";
+import { formatAmount } from "@/lib/format";
 import type { FilterType, Record, SortType } from "@/types";
 
 const FILTERS: { label: string; value: FilterType }[] = [
@@ -15,6 +16,7 @@ const FILTERS: { label: string; value: FilterType }[] = [
   { label: "Lent", value: "lent" },
   { label: "Borrowed", value: "borrowed" },
   { label: "Pending", value: "pending" },
+  { label: "Overdue", value: "overdue" },
   { label: "Settled", value: "settled" },
 ];
 
@@ -43,15 +45,7 @@ export default function RecordsScreen() {
 
   const topPad = Platform.OS === "web" ? 67 : insets.top;
 
-  function fmt(n: number) {
-    if (Math.abs(n) >= 100000) return `${currency}${(Math.abs(n) / 100000).toFixed(1)}L`;
-    if (Math.abs(n) >= 1000) return `${currency}${(Math.abs(n) / 1000).toFixed(1)}K`;
-    const hasDecimals = n % 1 !== 0;
-    return `${currency}${Math.abs(n).toLocaleString("en-IN", {
-      minimumFractionDigits: hasDecimals ? 2 : 0,
-      maximumFractionDigits: 2,
-    })}`;
-  }
+  const fmt = (n: number) => formatAmount(n, currency, true);
 
   return (
     <FadeInView style={{ backgroundColor: c.background }}>
