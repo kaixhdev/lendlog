@@ -13,7 +13,7 @@ No accounts. No cloud servers. No ads. Your financial records never leave your d
   <a href="https://github.com/kaixhdev/lendlog/releases/latest">
     <img src="https://img.shields.io/badge/Download_APK-Latest_Release-00C853?style=for-the-badge&logo=android&logoColor=white" alt="Download APK"/>
   </a>
-  <img src="https://img.shields.io/badge/Version-1.0.5-181818?style=for-the-badge" alt="Version 1.0.5"/>
+  <img src="https://img.shields.io/badge/Version-1.0.6-181818?style=for-the-badge" alt="Version 1.0.6"/>
   <img src="https://img.shields.io/badge/100%25_Offline-No_Trackers-181818?style=for-the-badge" alt="100% Offline"/>
   <img src="https://img.shields.io/badge/License-MIT-181818?style=for-the-badge" alt="MIT License"/>
 </p>
