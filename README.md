@@ -36,10 +36,10 @@ No accounts. No cloud servers. No ads. Your financial records never leave your d
 
 <table>
   <tr>
-    <td align="center"><img src="screenshots/screen-home.png" width="220" alt="Home Dashboard"/></td>
-    <td align="center"><img src="screenshots/screen-records.png" width="220" alt="Transactions"/></td>
-    <td align="center"><img src="screenshots/screen-people.png" width="220" alt="People Balances"/></td>
-    <td align="center"><img src="screenshots/screen-analytics.png" width="220" alt="Analytics"/></td>
+    <td align="center"><img src="screenshots/screen-home.png" width="246" alt="Home Dashboard"/></td>
+    <td align="center"><img src="screenshots/screen-records.png" width="240" alt="Transactions"/></td>
+    <td align="center"><img src="screenshots/screen-people.png" width="260" alt="People Balances"/></td>
+    <td align="center"><img src="screenshots/screen-analytics.png" width="254" alt="Analytics"/></td>
   </tr>
   <tr>
     <td align="center"><b>Home Dashboard</b><br/><sub>Live net balance &amp; quick actions</sub></td>
