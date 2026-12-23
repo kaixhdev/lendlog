@@ -7,7 +7,7 @@ import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { useRouter } from "expo-router";
 import * as Sharing from "expo-sharing";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Modal,
   Platform,
@@ -28,6 +28,7 @@ import { useThemeContext } from "@/context/ThemeContext";
 import { useColors } from "@/hooks/useColors";
 import { confirmAction, showNotice } from "@/lib/confirm";
 import { recordsToCsv } from "@/lib/ledger";
+import pkg from "../../package.json";
 
 export default function ProfileScreen() {
   const c = useColors();
@@ -41,11 +42,9 @@ export default function ProfileScreen() {
   const [editingName, setEditingName] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
   const [restoring, setRestoring] = useState(false);
-  const [confirmClear, setConfirmClear] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [exportingCsv, setExportingCsv] = useState(false);
-  const clearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const appVersion = Constants.expoConfig?.version ?? "1.0.6";
+  const appVersion = Constants.expoConfig?.version ?? pkg.version;
 
   const topPad = Platform.OS === "web" ? 60 : insets.top;
   const modalTopPad = Math.max(insets.top, Platform.OS === "android" ? (StatusBar.currentHeight || 28) : 20);
@@ -54,13 +53,6 @@ export default function ProfileScreen() {
     setName(settings.profileName);
     setCurrency(settings.currency);
   }, [settings.profileName, settings.currency]);
-
-  useEffect(() => {
-    if (!showSettings) setConfirmClear(false);
-    return () => {
-      if (clearTimerRef.current) clearTimeout(clearTimerRef.current);
-    };
-  }, [showSettings]);
 
   const summary = getSummary();
   const people = getPeople();
@@ -207,9 +199,8 @@ export default function ProfileScreen() {
   const handleRestore = async () => {
     if (restoring) return;
     setRestoring(true);
-    try {
-      if (Platform.OS === "web") {
-        // Web: file input fallback
+    if (Platform.OS === "web") {
+      try {
         const input = document.createElement("input");
         input.type = "file";
         input.accept = ".json,application/json";
@@ -220,16 +211,20 @@ export default function ProfileScreen() {
             const text = await file.text();
             await parseAndConfirmRestore(text);
           } catch {
-            window.alert("Could not read the backup file.");
+            showNotice("Import failed", "Could not read the backup file.");
           } finally {
             setRestoring(false);
           }
         };
         input.oncancel = () => setRestoring(false);
         input.click();
-        return;
+      } catch {
+        setRestoring(false);
       }
+      return;
+    }
 
+    try {
       // Native: use document picker
       const result = await DocumentPicker.getDocumentAsync({
         type: ["application/json", "text/plain", "text/json", "*/*"],
@@ -237,14 +232,13 @@ export default function ProfileScreen() {
       });
 
       if (result.canceled) {
-        setRestoring(false);
         return;
       }
 
       const asset = result.assets[0];
       const file = new File(asset.uri);
       const content = await file.text();
-      parseAndConfirmRestore(content);
+      await parseAndConfirmRestore(content);
     } catch {
       showNotice("Import failed", "Could not read the backup file. Make sure it is a valid LendLog backup (.json).");
     } finally {
@@ -261,26 +255,34 @@ export default function ProfileScreen() {
       }
       const msg = `This will replace ALL current data with ${data.records.length} record${data.records.length !== 1 ? "s" : ""} from the backup. This cannot be undone.`;
       confirmAction("Restore data?", msg, "Restore", async () => {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        await restoreData(data.records as never, data.settings ?? {});
-        showNotice("Restored!", "Your data has been restored successfully.");
+        try {
+          await restoreData(data.records as never, data.settings ?? {});
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          showNotice("Restored!", "Your data has been restored successfully.");
+        } catch {
+          showNotice("Restore failed", "Could not save the restored data.");
+        }
       });
     } catch {
       showNotice("Invalid JSON", "Could not parse the backup file.");
     }
   };
 
-  const handleClearAll = async () => {
-    if (!confirmClear) {
-      setConfirmClear(true);
-      if (clearTimerRef.current) clearTimeout(clearTimerRef.current);
-      clearTimerRef.current = setTimeout(() => setConfirmClear(false), 4000);
+  const handleClearAll = () => {
+    if (records.length === 0) {
+      showNotice("Nothing to clear", "There are no lending records to delete.");
       return;
     }
-    setConfirmClear(false);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-    await clearAllRecords();
-    showNotice("Done", "All records have been cleared.");
+    confirmAction(
+      "Clear all records?",
+      `Permanently delete all ${records.length} lending record${records.length !== 1 ? "s" : ""}? This cannot be undone.`,
+      "Clear All",
+      async () => {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+        await clearAllRecords();
+        showNotice("Done", "All records have been cleared.");
+      },
+    );
   };
 
   return (
@@ -312,7 +314,13 @@ export default function ProfileScreen() {
         </Pressable>
 
         {settings.profilePhoto && (
-          <TouchableOpacity onPress={removePhoto} style={[styles.removePhotoBtn, { borderColor: c.border }]}>
+          <TouchableOpacity
+            onPress={removePhoto}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityRole="button"
+            accessibilityLabel="Remove profile photo"
+            style={[styles.removePhotoBtn, { borderColor: c.border }]}
+          >
             <Feather name="x" size={13} color={c.text3} />
             <Text style={[styles.removePhotoText, { color: c.text3, fontFamily: "Inter_400Regular" }]}>Remove photo</Text>
           </TouchableOpacity>
@@ -555,18 +563,20 @@ export default function ProfileScreen() {
             {/* Danger zone */}
             <Section title="DANGER ZONE" c={c}>
               <TouchableOpacity
-                style={[styles.actionRow, { backgroundColor: confirmClear ? c.danger + "30" : c.danger + "15", borderColor: confirmClear ? c.danger : c.danger + "40" }]}
+                style={[styles.actionRow, { backgroundColor: c.danger + "15", borderColor: c.danger + "40" }]}
                 onPress={handleClearAll}
+                accessibilityRole="button"
+                accessibilityLabel="Clear all lending records"
               >
                 <View style={[styles.actionIcon, { backgroundColor: c.danger + "25" }]}>
-                  <Feather name={confirmClear ? "alert-triangle" : "trash-2"} size={18} color={c.danger} />
+                  <Feather name="trash-2" size={18} color={c.danger} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.actionLabel, { color: c.danger, fontFamily: "Inter_600SemiBold" }]}>
-                    {confirmClear ? "Tap again to confirm" : "Clear All Data"}
+                    Clear All Data
                   </Text>
                   <Text style={[styles.actionDesc, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
-                    {confirmClear ? "This cannot be undone — all records will be deleted" : "Permanently delete all lending records"}
+                    Permanently delete all lending records
                   </Text>
                 </View>
               </TouchableOpacity>
@@ -611,7 +621,7 @@ const styles = StyleSheet.create({
   displayName: { fontSize: 22 },
   nameEditRow: { flexDirection: "row", alignItems: "center", gap: 8, width: "100%" },
   nameInput: { flex: 1, height: 44, borderRadius: 12, borderWidth: 1.5, paddingHorizontal: 14, fontSize: 17 },
-  iconBtn: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  iconBtn: { width: 48, height: 48, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   section: { gap: 8 },
   sectionTitle: { fontSize: 12, letterSpacing: 0.8 },
   sectionBody: { borderRadius: 16, borderWidth: 1, padding: 16, gap: 12 },

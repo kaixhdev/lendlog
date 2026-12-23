@@ -86,6 +86,29 @@ export function createRecordObj(
   };
 }
 
+export const INR_SYMBOLS = new Set(["₹", "Rs.", "Rs", "INR"]);
+
+/** Format a monetary amount with currency-appropriate grouping and compact suffixes. */
+export function formatAmount(n: number, currency: string, compact = false): string {
+  const safe = Number.isFinite(n) ? n : 0;
+  const abs = Math.abs(safe);
+  const isInr = INR_SYMBOLS.has(currency.trim());
+  if (compact) {
+    if (isInr && abs >= 100000) return `${currency}${(abs / 100000).toFixed(1)}L`;
+    if (!isInr && abs >= 1000000) return `${currency}${(abs / 1000000).toFixed(1)}M`;
+    if (abs >= 1000) return `${currency}${(abs / 1000).toFixed(1)}K`;
+  }
+  const hasDecimals = abs % 1 !== 0;
+  return `${currency}${abs.toLocaleString(isInr ? "en-IN" : "en-US", {
+    minimumFractionDigits: hasDecimals ? 2 : 0,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+export function getPaymentsSum(record: Pick<Record, "payments">): number {
+  return round2(record.payments.reduce((sum, p) => sum + p.amount, 0));
+}
+
 export function updateRecordInList(records: Record[], id: string, data: Partial<Record>): Record[] {
   const now = new Date().toISOString();
   const today = todayStr();
@@ -97,21 +120,37 @@ export function updateRecordInList(records: Record[], id: string, data: Partial<
         : r.amount;
     const trimmedCandidate = data.name !== undefined ? data.name.trim() : r.name;
     const nextName = trimmedCandidate || r.name;
-    const autoSettle = nextAmount > 0 && r.paid_amount >= nextAmount;
-    const nextSettled =
-      data.settled !== undefined
-        ? data.settled
-        : autoSettle
-          ? true
-          : r.settled && r.paid_amount < nextAmount
-            ? false
-            : r.settled;
+    const paymentsSum = getPaymentsSum(r);
+
+    let nextPaid = r.paid_amount;
+    let nextSettled = r.settled;
+    if (data.settled !== undefined) {
+      nextSettled = data.settled;
+      nextPaid = nextSettled ? nextAmount : paymentsSum;
+    } else if (data.amount !== undefined && nextAmount !== r.amount) {
+      if (paymentsSum >= nextAmount && nextAmount > 0) {
+        nextSettled = true;
+        nextPaid = paymentsSum;
+      } else if (r.settled && nextAmount > r.amount) {
+        // Raising the amount on a settled record re-opens it to actual payments only
+        nextSettled = false;
+        nextPaid = paymentsSum;
+      } else if (r.settled) {
+        // Lowering a settled record (e.g. fixing a typo with 0 payments) keeps it settled at new amount
+        nextSettled = true;
+        nextPaid = nextAmount;
+      }
+    } else if (paymentsSum >= nextAmount && nextAmount > 0) {
+      nextSettled = true;
+    }
+
     const nextSettledDate = nextSettled ? r.settled_date || today : "";
     return {
       ...r,
       ...data,
       name: nextName,
       amount: nextAmount,
+      paid_amount: nextPaid,
       settled: nextSettled,
       settled_date: data.settled_date !== undefined ? data.settled_date : nextSettledDate,
       updated: now,
@@ -208,12 +247,26 @@ export function isRecordOverdue(record: Record, now = new Date()): boolean {
   return due.getTime() < startOfToday.getTime();
 }
 
+export function renamePersonInList(records: Record[], oldName: string, newName: string): Record[] {
+  const trimmed = newName.trim();
+  if (!trimmed) return records;
+  const now = new Date().toISOString();
+  const oldKey = oldName.trim().toLowerCase();
+  const newKey = trimmed.toLowerCase();
+  return records.map((r) => {
+    const k = r.name.toLowerCase();
+    // Unify casing across both oldName and any existing same-name merge target
+    return k === oldKey || k === newKey ? { ...r, name: trimmed, updated: now } : r;
+  });
+}
+
 export function filterAndSortRecords(
   records: Record[],
   filter: FilterType,
   search: string,
   sort: SortType,
   person?: string,
+  now = new Date(),
 ): Record[] {
   let result = [...records];
   if (person) {
@@ -237,7 +290,7 @@ export function filterAndSortRecords(
       result = result.filter((r) => !r.settled);
       break;
     case "overdue":
-      result = result.filter((r) => isRecordOverdue(r));
+      result = result.filter((r) => isRecordOverdue(r, now));
       break;
     case "settled":
       result = result.filter((r) => r.settled);
@@ -351,8 +404,13 @@ export function calculateMonthlyData(records: Record[], now = new Date()): Month
 export function sanitizeRestoredRecords(newRecords: unknown[]): Record[] {
   if (!Array.isArray(newRecords)) return [];
   const today = todayStr();
+  const seenIds = new Set<string>();
   return newRecords.filter(Boolean).map((item: any) => {
-    const id = typeof item.id === "string" && item.id ? item.id : genId();
+    let id = typeof item.id === "string" && item.id ? item.id : genId();
+    while (seenIds.has(id)) {
+      id = genId();
+    }
+    seenIds.add(id);
     const type: "lent" | "borrowed" = item.type === "borrowed" ? "borrowed" : "lent";
     const name = typeof item.name === "string" && item.name.trim() ? item.name.trim() : "Unknown";
     const rawAmt = Number(item.amount);
@@ -434,7 +492,7 @@ export function resolveOnboardingState({
   if (rRaw) {
     try {
       const parsed = JSON.parse(rRaw);
-      if (Array.isArray(parsed)) loadedRecords = parsed;
+      if (Array.isArray(parsed)) loadedRecords = sanitizeRestoredRecords(parsed);
     } catch {
       loadedRecords = [];
     }
@@ -471,25 +529,14 @@ export function resolveOnboardingState({
   return { hasCompletedOnboarding, shouldPersistFlag, loadedRecords, loadedSettings };
 }
 
-const INR_CURRENCIES = new Set(["₹", "Rs.", "Rs", "INR"]);
-
-function formatSimpleAmount(n: number, currency: string): string {
-  const safe = Number.isFinite(n) ? Math.abs(n) : 0;
-  const isInr = INR_CURRENCIES.has(currency.trim());
-  const hasDecimals = safe % 1 !== 0;
-  return `${currency}${safe.toLocaleString(isInr ? "en-IN" : "en-US", {
-    minimumFractionDigits: hasDecimals ? 2 : 0,
-    maximumFractionDigits: 2,
-  })}`;
-}
-
 function escapeCsvCell(value: string): string {
-  // Prefix formula triggers to neutralize spreadsheet formula injection
-  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  // Neutralize formula injection including leading whitespace or embedded newlines
+  const needsPrefix = /^\s*[=+\-@]|^[\t\r]/.test(value);
+  const safe = needsPrefix ? `'${value}` : value;
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
-/** Export records as an RFC-4180 CSV string with formula-injection protection. */
+/** Export records as a UTF-8 BOM RFC-4180 CSV string with formula-injection protection. */
 export function recordsToCsv(records: Record[], currency: string): string {
   const headers = [
     "Name",
@@ -505,25 +552,27 @@ export function recordsToCsv(records: Record[], currency: string): string {
     "Note",
   ];
   const rows = records.map((r) => {
-    const remaining = r.settled ? 0 : round2(Math.max(0, r.amount - r.paid_amount));
+    const amt = Number.isFinite(Number(r.amount)) ? Number(r.amount) : 0;
+    const paid = Number.isFinite(Number(r.paid_amount)) ? Number(r.paid_amount) : 0;
+    const remaining = r.settled ? 0 : round2(Math.max(0, amt - paid));
     const status = r.settled ? "Settled" : isRecordOverdue(r) ? "Overdue" : "Pending";
     return [
-      r.name,
-      r.type === "lent" ? "Lent" : "Borrowed",
+      r.name || "Unknown",
+      r.type === "borrowed" ? "Borrowed" : "Lent",
       currency,
-      r.amount.toFixed(2),
-      r.paid_amount.toFixed(2),
+      amt.toFixed(2),
+      paid.toFixed(2),
       remaining.toFixed(2),
       status,
-      r.date,
-      r.due_date,
-      r.settled_date,
-      r.note,
+      r.date || "",
+      r.due_date || "",
+      r.settled_date || "",
+      r.note || "",
     ]
       .map((cell) => escapeCsvCell(String(cell ?? "")))
       .join(",");
   });
-  return [headers.map(escapeCsvCell).join(","), ...rows].join("\n");
+  return "\uFEFF" + [headers.map(escapeCsvCell).join(","), ...rows].join("\n");
 }
 
 export interface DueReminderSpec {
@@ -531,6 +580,7 @@ export interface DueReminderSpec {
   title: string;
   body: string;
   triggerDate: Date;
+  isAfter9amSameDay: boolean;
 }
 
 /** Build a 9:00 AM due-date reminder spec for an unsettled record, or null if not applicable. */
@@ -547,12 +597,13 @@ export function buildDueReminderSpec(
   if (due.getTime() < startOfToday.getTime()) return null;
 
   const triggerDate = new Date(due.getFullYear(), due.getMonth(), due.getDate(), 9, 0, 0, 0);
-  if (triggerDate.getTime() <= now.getTime()) {
+  const isAfter9amSameDay = triggerDate.getTime() <= now.getTime();
+  if (isAfter9amSameDay) {
     triggerDate.setTime(now.getTime() + 60_000);
   }
 
   const remaining = round2(Math.max(0, record.amount - record.paid_amount));
-  const amtText = formatSimpleAmount(remaining, currency);
+  const amtText = formatAmount(remaining, currency, false);
   const title =
     record.type === "lent"
       ? `Payment due from ${record.name}`
@@ -567,6 +618,7 @@ export function buildDueReminderSpec(
     title,
     body,
     triggerDate,
+    isAfter9amSameDay,
   };
 }
 

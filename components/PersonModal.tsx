@@ -5,6 +5,7 @@ import { Modal, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, Te
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { useStorage } from "@/context/StorageContext";
+import { confirmAction, showNotice } from "@/lib/confirm";
 import { formatAmount } from "@/lib/format";
 import { isRecordOverdue } from "@/lib/ledger";
 import type { PersonStats, Record } from "@/types";
@@ -24,27 +25,26 @@ export function PersonModal({ person, visible, onClose, onEditRecord }: Props) {
   const { getPeople, settleAllFor, deleteAllFor, renamePerson, settings } = useStorage();
   const [showRename, setShowRename] = useState(false);
   const [newName, setNewName] = useState("");
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [confirmSettle, setConfirmSettle] = useState(false);
   const [showAllTx, setShowAllTx] = useState(false);
-  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const deleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const editTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const currency = settings.currency;
   const livePerson = person
-    ? (getPeople().find((p) => p.name.toLowerCase() === person.name.toLowerCase()) ?? person)
+    ? getPeople().find((p) => p.name.toLowerCase() === person.name.toLowerCase()) ?? null
     : null;
 
   useEffect(() => {
     setShowRename(false);
-    setConfirmDelete(false);
-    setConfirmSettle(false);
     setShowAllTx(false);
-    if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
-    if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
+    if (editTimerRef.current) {
+      clearTimeout(editTimerRef.current);
+      editTimerRef.current = null;
+    }
     return () => {
-      if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
-      if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
+      if (editTimerRef.current) {
+        clearTimeout(editTimerRef.current);
+        editTimerRef.current = null;
+      }
     };
   }, [visible, person?.name]);
 
@@ -57,36 +57,39 @@ export function PersonModal({ person, visible, onClose, onEditRecord }: Props) {
   const visibleRecords = showAllTx ? sortedRecords : sortedRecords.slice(0, 8);
   const hasUnsettled = livePerson.records.some((r) => !r.settled);
 
-  const handleSettleAll = async () => {
+  const handleSettleAll = () => {
     if (!hasUnsettled) return;
-    if (!confirmSettle) {
-      setConfirmSettle(true);
-      if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
-      settleTimerRef.current = setTimeout(() => setConfirmSettle(false), 4000);
-      return;
-    }
-    setConfirmSettle(false);
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    await settleAllFor(livePerson.name);
-    onClose();
+    confirmAction(
+      "Settle all records?",
+      `Mark all unsettled records for ${livePerson.name} as settled?`,
+      "Settle All",
+      async () => {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        await settleAllFor(livePerson.name);
+        onClose();
+      },
+    );
   };
 
-  const handleDeleteAll = async () => {
-    if (!confirmDelete) {
-      setConfirmDelete(true);
-      if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
-      deleteTimerRef.current = setTimeout(() => setConfirmDelete(false), 4000);
-      return;
-    }
-    setConfirmDelete(false);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-    await deleteAllFor(livePerson.name);
-    onClose();
+  const handleDeleteAll = () => {
+    confirmAction(
+      "Delete all records?",
+      `Permanently delete all ${livePerson.recordCount} record${livePerson.recordCount !== 1 ? "s" : ""} for ${livePerson.name}? This cannot be undone.`,
+      "Delete All",
+      async () => {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+        await deleteAllFor(livePerson.name);
+        onClose();
+      },
+    );
   };
 
   const handleRename = async () => {
     const trimmed = newName.trim();
-    if (!trimmed) return;
+    if (!trimmed) {
+      showNotice("Name required", "Please enter a non-empty name.");
+      return;
+    }
     await renamePerson(livePerson.name, trimmed);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     setShowRename(false);
@@ -94,11 +97,20 @@ export function PersonModal({ person, visible, onClose, onEditRecord }: Props) {
     onClose();
   };
 
+  const openTransaction = (r: Record) => {
+    onClose();
+    if (editTimerRef.current) clearTimeout(editTimerRef.current);
+    editTimerRef.current = setTimeout(() => {
+      editTimerRef.current = null;
+      onEditRecord(r);
+    }, 300);
+  };
+
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
       <View style={[styles.container, { backgroundColor: c.background }]}>
         <View style={[styles.header, { paddingTop: modalTopPad + 12, paddingBottom: 14, borderBottomColor: c.border }]}>
-          <TouchableOpacity onPress={onClose} activeOpacity={0.7} style={styles.iconBtn} accessibilityLabel="Close">
+          <TouchableOpacity onPress={onClose} activeOpacity={0.7} style={styles.iconBtn} accessibilityLabel="Close" accessibilityRole="button">
             <Feather name="x" size={22} color={c.text2} />
           </TouchableOpacity>
           <Text style={[styles.headerTitle, { color: c.text, fontFamily: "Inter_700Bold" }]} numberOfLines={1}>
@@ -109,6 +121,7 @@ export function PersonModal({ person, visible, onClose, onEditRecord }: Props) {
             activeOpacity={0.7}
             style={styles.iconBtn}
             accessibilityLabel="Rename contact"
+            accessibilityRole="button"
           >
             <Feather name="edit-2" size={20} color={c.text2} />
           </TouchableOpacity>
@@ -175,7 +188,12 @@ export function PersonModal({ person, visible, onClose, onEditRecord }: Props) {
             const acc = r.type === "lent" ? c.primary : c.danger;
             const overdue = isRecordOverdue(r);
             return (
-              <Pressable key={r.id} onPress={() => { onClose(); setTimeout(() => onEditRecord(r), 250); }}>
+              <Pressable
+                key={r.id}
+                accessibilityRole="button"
+                accessibilityLabel={`${r.type === "lent" ? "Lent" : "Borrowed"} ${fmt(r.amount, currency)} on ${r.date}`}
+                onPress={() => openTransaction(r)}
+              >
                 <View style={[styles.txRow, { backgroundColor: c.card, borderColor: c.border }]}>
                   <View style={[styles.txAccent, { backgroundColor: acc }]} />
                   <View style={{ flex: 1 }}>
@@ -203,6 +221,7 @@ export function PersonModal({ person, visible, onClose, onEditRecord }: Props) {
             <TouchableOpacity
               style={[styles.showAllBtn, { borderColor: c.border }]}
               onPress={() => setShowAllTx((v) => !v)}
+              accessibilityRole="button"
             >
               <Text style={[styles.showAllText, { color: c.primary, fontFamily: "Inter_600SemiBold" }]}>
                 {showAllTx ? "Show recent only" : `Show all ${sortedRecords.length} transactions`}
@@ -213,34 +232,26 @@ export function PersonModal({ person, visible, onClose, onEditRecord }: Props) {
           <View style={styles.actions}>
             {hasUnsettled && (
               <TouchableOpacity
-                style={[
-                  styles.actionBtn,
-                  {
-                    backgroundColor: confirmSettle ? c.primary + "30" : c.primary + "15",
-                    borderColor: confirmSettle ? c.primary : c.primary + "30",
-                  },
-                ]}
+                style={[styles.actionBtn, { backgroundColor: c.primary + "15", borderColor: c.primary + "30" }]}
                 onPress={handleSettleAll}
+                accessibilityRole="button"
+                accessibilityLabel={`Settle all records for ${livePerson.name}`}
               >
-                <Feather name={confirmSettle ? "alert-circle" : "check-circle"} size={16} color={c.primary} />
+                <Feather name="check-circle" size={16} color={c.primary} />
                 <Text style={[styles.actionText, { color: c.primary, fontFamily: "Inter_600SemiBold" }]}>
-                  {confirmSettle ? "Confirm?" : "Settle All"}
+                  Settle All
                 </Text>
               </TouchableOpacity>
             )}
             <TouchableOpacity
-              style={[
-                styles.actionBtn,
-                {
-                  backgroundColor: confirmDelete ? c.danger + "30" : c.danger + "15",
-                  borderColor: confirmDelete ? c.danger : c.danger + "30",
-                },
-              ]}
+              style={[styles.actionBtn, { backgroundColor: c.danger + "15", borderColor: c.danger + "30" }]}
               onPress={handleDeleteAll}
+              accessibilityRole="button"
+              accessibilityLabel={`Delete all records for ${livePerson.name}`}
             >
-              <Feather name={confirmDelete ? "alert-triangle" : "trash-2"} size={16} color={c.danger} />
+              <Feather name="trash-2" size={16} color={c.danger} />
               <Text style={[styles.actionText, { color: c.danger, fontFamily: "Inter_600SemiBold" }]}>
-                {confirmDelete ? "Confirm?" : "Delete All"}
+                Delete All
               </Text>
             </TouchableOpacity>
           </View>

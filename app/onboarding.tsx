@@ -38,13 +38,13 @@ export default function OnboardingScreen() {
   const { themePreference, setThemePreference } = useThemeContext();
 
   // Wizard state: 1 to 6
+  const initialCurrency = settings.currency || "₹";
+  const initialIsCustom = !CURRENCY_OPTIONS.some(o => o.symbol === initialCurrency);
   const [step, setStep] = useState(1);
   const [profileName, setProfileName] = useState(settings.profileName && settings.profileName !== "Friend" ? settings.profileName : "");
-  const [currency, setCurrency] = useState(settings.currency || "₹");
-  const [customCurrency, setCustomCurrency] = useState("");
-  const [isCustomCurrency, setIsCustomCurrency] = useState(
-    !CURRENCY_OPTIONS.some(o => o.symbol === (settings.currency || "₹"))
-  );
+  const [currency, setCurrency] = useState(initialIsCustom ? "₹" : initialCurrency);
+  const [customCurrency, setCustomCurrency] = useState(initialIsCustom ? initialCurrency : "");
+  const [isCustomCurrency, setIsCustomCurrency] = useState(initialIsCustom);
   const [selectedTheme, setSelectedTheme] = useState<ThemePreference>(themePreference || "dark");
 
   const effectiveCurrency = isCustomCurrency ? (customCurrency.trim() || "₹") : currency;

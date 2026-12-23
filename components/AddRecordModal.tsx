@@ -10,7 +10,7 @@ import { useColors } from "@/hooks/useColors";
 import { useStorage } from "@/context/StorageContext";
 import { confirmAction } from "@/lib/confirm";
 import { formatAmount } from "@/lib/format";
-import { isValidDDMMYYYY, parseRecordDate, round2, todayStr } from "@/lib/ledger";
+import { getPaymentsSum, isValidDDMMYYYY, parseRecordDate, round2, todayStr } from "@/lib/ledger";
 import type { Record } from "@/types";
 
 function shiftDateStr(current: string, deltaDays: number): string {
@@ -87,22 +87,25 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
       Alert.alert("Valid amount required", "Please enter a positive finite amount.");
       return;
     }
-    if (date.trim() && !isValidDDMMYYYY(date)) {
+    const cleanDate = date.trim();
+    const cleanDueDate = dueDate.trim();
+    if (cleanDate && !isValidDDMMYYYY(cleanDate)) {
       Alert.alert("Invalid date", "Please enter date as DD/MM/YYYY (e.g. 25/12/2026).");
       return;
     }
-    if (dueDate.trim() && !isValidDDMMYYYY(dueDate)) {
+    if (cleanDueDate && !isValidDDMMYYYY(cleanDueDate)) {
       Alert.alert("Invalid due date", "Please enter due date as DD/MM/YYYY.");
       return;
     }
-    if (isEdit && activeRecord && amt < activeRecord.paid_amount) {
+    const paymentsSum = activeRecord ? getPaymentsSum(activeRecord) : 0;
+    if (isEdit && activeRecord && amt < paymentsSum) {
       Alert.alert(
         "Amount too low",
-        `This record already has ${currency}${activeRecord.paid_amount} in recorded payments. The total amount cannot be less than payments already recorded.`
+        `This record already has ${formatAmount(paymentsSum, currency, false)} in recorded payments. The total amount cannot be less than payments already recorded.`
       );
       return;
     }
-    
+
     Animated.sequence([
       Animated.timing(saveBtnScale, { toValue: 0.95, duration: 60, useNativeDriver: true }),
       Animated.timing(saveBtnScale, { toValue: 1, duration: 100, useNativeDriver: true }),
@@ -110,25 +113,33 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
 
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     if (isEdit && activeRecord) {
-      await updateRecord(activeRecord.id, { name: name.trim(), amount: amt, type, note, date: date || todayStr(), due_date: dueDate });
+      await updateRecord(activeRecord.id, {
+        name: name.trim(),
+        amount: amt,
+        type,
+        note,
+        date: cleanDate || todayStr(),
+        due_date: cleanDueDate,
+      });
     } else {
-      await createRecord(name.trim(), amt, type, note, date, dueDate);
+      await createRecord(name.trim(), amt, type, note, cleanDate, cleanDueDate);
     }
     onClose();
   };
 
   const handleAddPayment = async () => {
     if (!activeRecord) return;
-    const amt = Number(payAmount.trim());
-    const remaining = activeRecord.amount - activeRecord.paid_amount;
+    const amt = round2(Number(payAmount.trim()));
+    const remaining = round2(Math.max(0, activeRecord.amount - activeRecord.paid_amount));
     if (!payAmount.trim() || !Number.isFinite(amt) || amt <= 0) { Alert.alert("Enter valid amount"); return; }
     if (amt > remaining) { Alert.alert("Amount exceeds remaining balance"); return; }
-    if (payDate.trim() && !isValidDDMMYYYY(payDate)) {
+    const cleanPayDate = payDate.trim();
+    if (cleanPayDate && !isValidDDMMYYYY(cleanPayDate)) {
       Alert.alert("Invalid date", "Please enter payment date as DD/MM/YYYY.");
       return;
     }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    await addPayment(activeRecord.id, amt, payNote, payDate);
+    await addPayment(activeRecord.id, amt, payNote, cleanPayDate);
     setShowPaymentForm(false);
     setPayAmount("");
     setPayNote("");
@@ -152,7 +163,7 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
         <View style={[styles.container, { backgroundColor: c.background }]}>
           {/* Top Header with generous safe area padding so it sits below status bar & notch */}
           <View style={[styles.header, { paddingTop: modalTopPad + 12, paddingBottom: 14, borderBottomColor: c.border }]}>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn} activeOpacity={0.7}>
+            <TouchableOpacity onPress={onClose} style={styles.closeBtn} activeOpacity={0.7} accessibilityLabel="Close" accessibilityRole="button">
               <Feather name="x" size={24} color={c.text} />
             </TouchableOpacity>
             <Text style={[styles.title, { color: c.text, fontFamily: "Inter_700Bold" }]}>
@@ -359,15 +370,15 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
                 <View style={styles.payStats}>
                   <View style={[styles.payStat, { backgroundColor: c.card2, borderColor: c.border }]}>
                     <Text style={[styles.payStatLabel, { color: c.text3, fontFamily: "Inter_400Regular" }]}>Total</Text>
-                    <Text style={[styles.payStatValue, { color: c.text, fontFamily: "Inter_700Bold" }]}>{currency}{activeRecord.amount.toLocaleString()}</Text>
+                    <Text style={[styles.payStatValue, { color: c.text, fontFamily: "Inter_700Bold" }]}>{formatAmount(activeRecord.amount, currency, false)}</Text>
                   </View>
                   <View style={[styles.payStat, { backgroundColor: c.card2, borderColor: c.border }]}>
                     <Text style={[styles.payStatLabel, { color: c.text3, fontFamily: "Inter_400Regular" }]}>Paid</Text>
-                    <Text style={[styles.payStatValue, { color: c.primary, fontFamily: "Inter_700Bold" }]}>{currency}{activeRecord.paid_amount.toLocaleString()}</Text>
+                    <Text style={[styles.payStatValue, { color: c.primary, fontFamily: "Inter_700Bold" }]}>{formatAmount(activeRecord.paid_amount, currency, false)}</Text>
                   </View>
                   <View style={[styles.payStat, { backgroundColor: c.card2, borderColor: c.border }]}>
                     <Text style={[styles.payStatLabel, { color: c.text3, fontFamily: "Inter_400Regular" }]}>Left</Text>
-                    <Text style={[styles.payStatValue, { color: c.danger, fontFamily: "Inter_700Bold" }]}>{currency}{(activeRecord.amount - activeRecord.paid_amount).toLocaleString()}</Text>
+                    <Text style={[styles.payStatValue, { color: c.danger, fontFamily: "Inter_700Bold" }]}>{formatAmount(round2(Math.max(0, activeRecord.amount - activeRecord.paid_amount)), currency, false)}</Text>
                   </View>
                 </View>
 
@@ -380,12 +391,13 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
                 {activeRecord.payments.map(p => (
                   <View key={p.id} style={[styles.payRow, { backgroundColor: c.card2, borderColor: c.border }]}>
                     <View style={{ flex: 1 }}>
-                      <Text style={[styles.payAmt, { color: c.primary, fontFamily: "Inter_600SemiBold" }]}>{currency}{p.amount.toLocaleString()}</Text>
+                      <Text style={[styles.payAmt, { color: c.primary, fontFamily: "Inter_600SemiBold" }]}>{formatAmount(p.amount, currency, false)}</Text>
                       <Text style={[styles.payMeta, { color: c.text3, fontFamily: "Inter_400Regular" }]}>{p.date}{p.note ? ` • ${p.note}` : ""}</Text>
                     </View>
                     <TouchableOpacity
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      style={styles.payDeleteBtn}
                       accessibilityLabel="Delete payment"
+                      accessibilityRole="button"
                       onPress={() =>
                         confirmAction(
                           "Delete payment?",
@@ -409,18 +421,20 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
                       <View style={styles.payLabelRow}>
                         <Text style={[styles.label, { color: c.text2, fontFamily: "Inter_500Medium", marginTop: 0 }]}>PAYMENT AMOUNT</Text>
                         <TouchableOpacity
+                          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                          accessibilityRole="button"
                           onPress={() => {
                             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                             setPayAmount(String(round2(Math.max(0, activeRecord.amount - activeRecord.paid_amount))));
                           }}
                         >
                           <Text style={[styles.payFullText, { color: c.primary, fontFamily: "Inter_600SemiBold" }]}>
-                            Pay Full ({formatAmount(Math.max(0, activeRecord.amount - activeRecord.paid_amount), currency, false)})
+                            Pay Full ({formatAmount(round2(Math.max(0, activeRecord.amount - activeRecord.paid_amount)), currency, false)})
                           </Text>
                         </TouchableOpacity>
                       </View>
                       <TextInput
-                        placeholder={`Max ${currency}${(activeRecord.amount - activeRecord.paid_amount).toLocaleString()}`}
+                        placeholder={`Max ${formatAmount(round2(Math.max(0, activeRecord.amount - activeRecord.paid_amount)), currency, false)}`}
                         placeholderTextColor={c.text3}
                         value={payAmount}
                         onChangeText={setPayAmount}
@@ -515,7 +529,8 @@ const styles = StyleSheet.create({
   payStatValue: { fontSize: 16, marginTop: 2 },
   progressBar: { height: 6, borderRadius: 3, overflow: "hidden", marginBottom: 12 },
   progressFill: { height: 6, borderRadius: 3 },
-  payRow: { flexDirection: "row", alignItems: "center", padding: 14, borderRadius: 12, borderWidth: 1, marginBottom: 6 },
+  payRow: { flexDirection: "row", alignItems: "center", paddingLeft: 14, paddingRight: 4, paddingVertical: 6, borderRadius: 12, borderWidth: 1, marginBottom: 6 },
+  payDeleteBtn: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
   payAmt: { fontSize: 15 },
   payMeta: { fontSize: 12, marginTop: 2 },
   paySection: { marginTop: 8 },

@@ -12,6 +12,7 @@ import {
   deletePaymentFromList,
   filterAndSortRecords,
   markSettledInList,
+  renamePersonInList,
   resolveOnboardingState,
   round2,
   sanitizeRestoredRecords,
@@ -57,7 +58,7 @@ interface StorageContextType {
 const StorageContext = createContext<StorageContextType | null>(null);
 
 export function StorageProvider({ children }: { children: React.ReactNode }) {
-  const { themePreference, setThemePreference } = useThemeContext();
+  const { themePreference, themeLoaded, setThemePreference } = useThemeContext();
   const [records, setRecords] = useState<Record[]>([]);
   const [settings, setSettings] = useState<AppSettings>({ ...DEFAULT_SETTINGS });
   const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState(true);
@@ -103,15 +104,17 @@ export function StorageProvider({ children }: { children: React.ReactNode }) {
     loadData();
   }, [loadData]);
 
-  // Keep settings.theme in sync with ThemeContext when user toggles theme
+  // Keep settings.theme in sync with ThemeContext only after both stores finished loading
   useEffect(() => {
-    if (!loading && settingsRef.current.theme !== themePreference) {
-      const updated = { ...settingsRef.current, theme: themePreference };
-      settingsRef.current = updated;
-      setSettings(updated);
-      AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(updated)).catch(() => {});
+    if (!loading && themeLoaded && settingsRef.current.theme !== themePreference) {
+      void enqueueWrite(async () => {
+        const updated = { ...settingsRef.current, theme: themePreference };
+        await AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(updated));
+        settingsRef.current = updated;
+        setSettings(updated);
+      }).catch(() => {});
     }
-  }, [themePreference, loading]);
+  }, [themePreference, themeLoaded, loading, enqueueWrite]);
 
   // Sync local due-date notification reminders whenever records or currency change
   useEffect(() => {
@@ -156,15 +159,8 @@ export function StorageProvider({ children }: { children: React.ReactNode }) {
   const deleteAllFor = (name: string) =>
     mutateRecords((curr) => curr.filter((r) => r.name.toLowerCase() !== name.toLowerCase()));
 
-  const renamePerson = (oldName: string, newName: string) => {
-    const trimmed = newName.trim();
-    if (!trimmed) return Promise.resolve();
-    const now = new Date().toISOString();
-    const target = oldName.toLowerCase();
-    return mutateRecords((curr) =>
-      curr.map((r) => (r.name.toLowerCase() === target ? { ...r, name: trimmed, updated: now } : r)),
-    );
-  };
+  const renamePerson = (oldName: string, newName: string) =>
+    mutateRecords((curr) => renamePersonInList(curr, oldName, newName));
 
   const addPayment = (recordId: string, amount: number, note: string, date: string) =>
     mutateRecords((curr) => addPaymentToList(curr, recordId, amount, note, date));

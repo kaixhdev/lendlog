@@ -28,11 +28,25 @@ describe("LendLog Due Date Reminder Tests", () => {
     assert.strictEqual(buildDueReminderSpec(pastDue, "$", now), null);
   });
 
-  test("buildDueReminderSpec formats INR amounts with Indian digit grouping", () => {
-    const now = new Date(2026, 11, 9, 10, 0, 0);
+  test("buildDueReminderSpec formats INR amounts with Indian digit grouping and handles same-day triggers", () => {
+    const morning = new Date(2026, 11, 9, 7, 30, 0);
+    const afternoon = new Date(2026, 11, 9, 14, 0, 0);
     const rec = { ...createRecordObj("Rohan", 125000, "lent", "", "09/12/2026", "12/12/2026"), id: "r5" };
-    const spec = buildDueReminderSpec(rec, "₹", now);
+    const spec = buildDueReminderSpec(rec, "₹", morning);
     assert.ok(spec);
+    assert.strictEqual(spec.isAfter9amSameDay, false);
     assert.ok(spec.body.includes("₹1,25,000"), `Expected Indian grouping, got: ${spec.body}`);
+
+    const sameDayRec = { ...createRecordObj("Maya", 250, "borrowed", "", "09/12/2026", "09/12/2026"), id: "r6" };
+    const before9 = buildDueReminderSpec(sameDayRec, "$", morning);
+    assert.ok(before9);
+    assert.strictEqual(before9.isAfter9amSameDay, false);
+    assert.strictEqual(before9.title, "Payment due to Maya");
+    assert.strictEqual(before9.triggerDate.getHours(), 9);
+
+    const after9 = buildDueReminderSpec(sameDayRec, "$", afternoon);
+    assert.ok(after9);
+    assert.strictEqual(after9.isAfter9amSameDay, true);
+    assert.ok(after9.triggerDate.getTime() > afternoon.getTime());
   });
 });

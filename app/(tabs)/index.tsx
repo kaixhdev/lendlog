@@ -19,6 +19,7 @@ import { useColors } from "@/hooks/useColors";
 import { formatAmount } from "@/lib/format";
 import { GITHUB_LATEST_RELEASE_API, parseLatestRelease, type ReleaseInfo } from "@/lib/updateCheck";
 import type { Record } from "@/types";
+import pkg from "../../package.json";
 
 const fmt = (n: number, currency: string) => formatAmount(n, currency, true);
 
@@ -52,7 +53,7 @@ export default function HomeScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [updateRelease, setUpdateRelease] = useState<ReleaseInfo | null>(null);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
-  const currentVersion = Constants.expoConfig?.version ?? "1.0.3";
+  const currentVersion = Constants.expoConfig?.version ?? pkg.version;
 
   React.useEffect(() => {
     if (loading || !hasCompletedOnboarding) return;
@@ -135,6 +136,8 @@ export default function HomeScreen() {
             onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); router.push("/profile"); }}
             style={[styles.profileBtn, { backgroundColor: c.card, borderColor: c.border }]}
             activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel="Open Profile"
           >
             {settings.profilePhoto ? (
               <Image source={{ uri: settings.profilePhoto }} style={styles.profileImg} contentFit="cover" />
@@ -271,6 +274,8 @@ export default function HomeScreen() {
       <TouchableOpacity
         style={[styles.fab, { backgroundColor: c.primary, bottom: Platform.OS === "web" ? 100 : insets.bottom + 80 }]}
         onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); setShowFabMenu(true); }}
+        accessibilityRole="button"
+        accessibilityLabel="Add lending or borrowing record"
       >
         <Feather name="plus" size={26} color="#000" />
       </TouchableOpacity>
@@ -314,7 +319,7 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: 16, gap: 14 },
   topBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 4 },
   appTitle: { fontSize: 26, letterSpacing: -0.5 },
-  profileBtn: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center", borderWidth: 1.5 },
+  profileBtn: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center", borderWidth: 1.5 },
   profileImg: { width: 38, height: 38, borderRadius: 19 },
   profileInitial: { fontSize: 17 },
   heroCard: { borderRadius: 20, borderWidth: 1, padding: 24, gap: 6, alignItems: "center" },

@@ -78,7 +78,12 @@ export default function PeopleScreen() {
             style={[styles.searchInput, { color: c.text, fontFamily: "Inter_400Regular" }]}
           />
           {search.length > 0 && (
-            <TouchableOpacity onPress={() => setSearch("")} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <TouchableOpacity
+              onPress={() => setSearch("")}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+            >
               <Feather name="x" size={16} color={c.text3} />
             </TouchableOpacity>
           )}

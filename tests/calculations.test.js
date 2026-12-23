@@ -2,6 +2,7 @@ const { test, describe } = require("node:test");
 const assert = require("node:assert/strict");
 const {
   round2,
+  formatAmount,
   parseRecordDate,
   isValidDDMMYYYY,
   isRecordOverdue,
@@ -12,8 +13,10 @@ const {
   deletePaymentFromList,
   markSettledInList,
   settleAllForInList,
+  renamePersonInList,
   calculateSummary,
   calculatePeopleStats,
+  calculateMonthlyData,
   recordsToCsv,
   sanitizeRestoredRecords,
   sanitizeRestoredSettings,
@@ -44,6 +47,20 @@ describe("LendLog Core Calculation & Financial Integrity Tests", () => {
     assert.strictEqual(increased[0].amount, 200);
     assert.strictEqual(increased[0].settled, false);
     assert.strictEqual(increased[0].settled_date, "");
+
+    // Settled with 0 installments: lowering updates paid_amount to new total, raising clears phantom paid_amount
+    const manualSettled = markSettledInList(
+      [{ ...createRecordObj("Bob", 500, "lent", "", "01/01/2026", ""), id: "r2" }],
+      "r2",
+    );
+    const lowered = updateRecordInList(manualSettled, "r2", { amount: 400 });
+    assert.strictEqual(lowered[0].settled, true);
+    assert.strictEqual(lowered[0].paid_amount, 400);
+
+    const raised = updateRecordInList(lowered, "r2", { amount: 600 });
+    assert.strictEqual(raised[0].settled, false);
+    assert.strictEqual(raised[0].paid_amount, 0);
+    assert.strictEqual(raised[0].settled_date, "");
   });
 
   test("addPaymentToList updates paid_amount with round2 precision and auto-settles", () => {
@@ -126,12 +143,14 @@ describe("LendLog Core Calculation & Financial Integrity Tests", () => {
   test("sanitizeRestoredRecords and sanitizeRestoredSettings reject corrupted/untrusted fields", () => {
     const sanitized = sanitizeRestoredRecords([
       null,
-      { name: "  ", amount: "Infinity", paid_amount: -10, payments: [{ amount: "bad" }] },
+      { id: "dup", name: "  ", amount: "Infinity", paid_amount: -10, payments: [{ amount: "bad" }] },
+      { id: "dup", name: "Bob", amount: 200 },
     ]);
-    assert.strictEqual(sanitized.length, 1);
+    assert.strictEqual(sanitized.length, 2);
     assert.strictEqual(sanitized[0].name, "Unknown");
     assert.strictEqual(sanitized[0].amount, 0);
     assert.strictEqual(sanitized[0].paid_amount, 0);
+    assert.notStrictEqual(sanitized[0].id, sanitized[1].id, "Duplicate IDs must be deduplicated");
 
     const safeSettings = sanitizeRestoredSettings({
       profileName: "  Kai  ",
@@ -167,7 +186,7 @@ describe("LendLog Core Calculation & Financial Integrity Tests", () => {
     assert.strictEqual(isRecordOverdue(dueTodayRec, now), false);
     assert.strictEqual(isRecordOverdue(settledOverdue, now), false);
 
-    const filtered = filterAndSortRecords([overdueRec, settledOverdue], "overdue", "", "newest");
+    const filtered = filterAndSortRecords([overdueRec, settledOverdue], "overdue", "", "newest", undefined, now);
     assert.strictEqual(filtered.length, 1);
     assert.strictEqual(filtered[0].id, "1");
 
@@ -176,16 +195,54 @@ describe("LendLog Core Calculation & Financial Integrity Tests", () => {
     assert.strictEqual(summary.overdueAmount, 100);
   });
 
-  test("recordsToCsv escapes quotes, commas, and neutralizes spreadsheet formula injection", () => {
+  test("recordsToCsv escapes quotes, commas, leading-space formulas, and includes UTF-8 BOM", () => {
     const rec = {
-      ...createRecordObj('=cmd|"calc"', 1500, "lent", "Lunch, with \"Bob\"", "01/12/2026", "05/12/2026"),
+      ...createRecordObj("Alice", 1500, "lent", "Lunch, with \"Bob\"", "01/12/2026", "05/12/2026"),
       id: "csv1",
+      name: " =cmd|\"calc\"",
     };
-    const csv = recordsToCsv([rec], "$");
-    const lines = csv.split("\n");
+    const csv = recordsToCsv([rec], "₹");
+    assert.ok(csv.startsWith("\uFEFF"), "Expected UTF-8 BOM for Excel compatibility");
+    const lines = csv.slice(1).split("\n");
     assert.strictEqual(lines.length, 2);
     assert.ok(lines[0].includes('"Name","Type","Currency"'));
-    assert.ok(lines[1].startsWith('"\'=cmd|""calc"""'));
+    assert.ok(lines[1].startsWith('"\' =cmd|""calc"""'));
     assert.ok(lines[1].includes('"Lunch, with ""Bob"""'));
+    assert.strictEqual(recordsToCsv([], "$").slice(1).split("\n").length, 1);
+  });
+
+  test("formatAmount formats INR (L/K/en-IN) vs USD (M/K/en-US) and handles NaN/negatives", () => {
+    assert.strictEqual(formatAmount(150000, "₹", true), "₹1.5L");
+    assert.strictEqual(formatAmount(150000, "$", true), "$150.0K");
+    assert.strictEqual(formatAmount(2500000, "$", true), "$2.5M");
+    assert.strictEqual(formatAmount(125000, "₹", false), "₹1,25,000");
+    assert.strictEqual(formatAmount(125000, "$", false), "$125,000");
+    assert.strictEqual(formatAmount(NaN, "$", false), "$0");
+    assert.strictEqual(formatAmount(-42.5, "$", false), "$42.50");
+  });
+
+  test("renamePersonInList merges case-insensitively with uniform casing and ignores blank names", () => {
+    const list = [
+      { ...createRecordObj("Alice", 100, "lent", "", "01/12/2026", ""), id: "1" },
+      { ...createRecordObj("bob", 200, "borrowed", "", "02/12/2026", ""), id: "2" },
+    ];
+    assert.strictEqual(renamePersonInList(list, "Alice", "   ")[0].name, "Alice");
+    const merged = renamePersonInList(list, "Alice", "Bob");
+    assert.strictEqual(merged[0].name, "Bob");
+    assert.strictEqual(merged[1].name, "Bob");
+  });
+
+  test("calculateMonthlyData buckets 6 months accurately and filterAndSortRecords handles search and sort", () => {
+    const now = new Date(2026, 11, 15);
+    const r1 = { ...createRecordObj("Alice", 100, "lent", "dinner", "10/12/2026", ""), id: "1", created: "2026-12-10T00:00:00Z" };
+    const r2 = { ...createRecordObj("Bob", 300, "borrowed", "rent", "15/11/2026", ""), id: "2", created: "2026-11-15T00:00:00Z" };
+    const months = calculateMonthlyData([r1, r2], now);
+    assert.strictEqual(months.length, 6);
+    assert.strictEqual(months[5].lent, 100);
+    assert.strictEqual(months[4].borrowed, 300);
+
+    assert.strictEqual(filterAndSortRecords([r1, r2], "all", "rent", "newest", undefined, now).length, 1);
+    const sorted = filterAndSortRecords([r1, r2], "all", "", "highest", undefined, now);
+    assert.strictEqual(sorted[0].id, "2");
   });
 });

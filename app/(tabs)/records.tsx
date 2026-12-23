@@ -1,6 +1,6 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { FlatList, Platform, RefreshControl, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -32,6 +32,7 @@ const SORTS: { label: string; value: SortType }[] = [
 export default function RecordsScreen() {
   const c = useColors();
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const params = useLocalSearchParams<{ filter?: string }>();
   const { markSettled, deleteRecord, getFilteredRecords, getSummary, settings, refresh } = useStorage();
 
@@ -47,8 +48,9 @@ export default function RecordsScreen() {
     const f = params.filter;
     if (f && FILTERS.some((item) => item.value === f)) {
       setFilter(f as FilterType);
+      router.setParams({ filter: undefined });
     }
-  }, [params.filter]);
+  }, [params.filter, router]);
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -86,7 +88,12 @@ export default function RecordsScreen() {
             style={[styles.searchInput, { color: c.text, fontFamily: "Inter_400Regular" }]}
           />
           {search.length > 0 && (
-            <TouchableOpacity onPress={() => setSearch("")}>
+            <TouchableOpacity
+              onPress={() => setSearch("")}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+            >
               <Feather name="x" size={16} color={c.text3} />
             </TouchableOpacity>
           )}

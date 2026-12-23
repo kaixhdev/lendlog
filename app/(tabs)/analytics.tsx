@@ -89,6 +89,8 @@ export default function AnalyticsScreen() {
         {summary.overdueCount > 0 && (
           <TouchableOpacity
             activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel={`${summary.overdueCount} overdue records, tap to review`}
             style={[styles.overdueCard, { backgroundColor: c.danger + "15", borderColor: c.danger + "45" }]}
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -139,6 +141,8 @@ export default function AnalyticsScreen() {
               <TouchableOpacity
                 key={p.name}
                 activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={`${p.name} owes you ${fmt(p.netBalance, currency)}`}
                 onPress={() => {
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                   setSelectedPerson(p);
@@ -169,6 +173,8 @@ export default function AnalyticsScreen() {
               <TouchableOpacity
                 key={p.name}
                 activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={`You owe ${p.name} ${fmt(Math.abs(p.netBalance), currency)}`}
                 onPress={() => {
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                   setSelectedPerson(p);

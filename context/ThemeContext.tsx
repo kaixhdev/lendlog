@@ -7,6 +7,7 @@ export type ThemePreference = "system" | "dark" | "light";
 interface ThemeContextType {
   theme: "dark" | "light";
   themePreference: ThemePreference;
+  themeLoaded: boolean;
   setThemePreference: (pref: ThemePreference) => Promise<void>;
   toggleTheme: () => void;
 }
@@ -14,6 +15,7 @@ interface ThemeContextType {
 const ThemeContext = createContext<ThemeContextType>({
   theme: "dark",
   themePreference: "dark",
+  themeLoaded: false,
   setThemePreference: async () => {},
   toggleTheme: () => {},
 });
@@ -21,13 +23,16 @@ const ThemeContext = createContext<ThemeContextType>({
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
   const [themePreference, setThemePreferenceState] = useState<ThemePreference>("dark");
+  const [themeLoaded, setThemeLoaded] = useState(false);
 
   useEffect(() => {
-    AsyncStorage.getItem("lendlog_theme").then(v => {
-      if (v === "system" || v === "light" || v === "dark") {
-        setThemePreferenceState(v as ThemePreference);
-      }
-    });
+    AsyncStorage.getItem("lendlog_theme")
+      .then((v) => {
+        if (v === "system" || v === "light" || v === "dark") {
+          setThemePreferenceState(v as ThemePreference);
+        }
+      })
+      .finally(() => setThemeLoaded(true));
   }, []);
 
   const setThemePreference = useCallback(async (pref: ThemePreference) => {
@@ -36,10 +41,10 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toggleTheme = useCallback(() => {
-    setThemePreferenceState(prev => {
+    setThemePreferenceState((prev) => {
       const active = prev === "system" ? (systemScheme === "light" ? "light" : "dark") : prev;
       const next = active === "dark" ? "light" : "dark";
-      AsyncStorage.setItem("lendlog_theme", next);
+      AsyncStorage.setItem("lendlog_theme", next).catch(() => {});
       return next;
     });
   }, [systemScheme]);
@@ -54,6 +59,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       value={{
         theme: activeTheme,
         themePreference,
+        themeLoaded,
         setThemePreference,
         toggleTheme,
       }}
