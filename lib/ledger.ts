@@ -289,21 +289,29 @@ export function calculatePeopleStats(records: Record[]): PersonStats[] {
   return Array.from(map.values()).sort((a, b) => Math.abs(b.netBalance) - Math.abs(a.netBalance));
 }
 
-export function calculateSummary(records: Record[]): Summary {
+export function calculateSummary(records: Record[], now = new Date()): Summary {
   let totalLent = 0;
   let totalBorrowed = 0;
   let pendingReceivable = 0;
   let pendingPayable = 0;
   let settledCount = 0;
+  let overdueCount = 0;
+  let overdueAmount = 0;
   for (const r of records) {
+    const remaining = Math.max(0, r.amount - r.paid_amount);
     if (r.type === "lent") {
       totalLent = round2(totalLent + r.amount);
-      if (!r.settled) pendingReceivable = round2(pendingReceivable + Math.max(0, r.amount - r.paid_amount));
+      if (!r.settled) pendingReceivable = round2(pendingReceivable + remaining);
     } else {
       totalBorrowed = round2(totalBorrowed + r.amount);
-      if (!r.settled) pendingPayable = round2(pendingPayable + Math.max(0, r.amount - r.paid_amount));
+      if (!r.settled) pendingPayable = round2(pendingPayable + remaining);
     }
-    if (r.settled) settledCount++;
+    if (r.settled) {
+      settledCount++;
+    } else if (isRecordOverdue(r, now)) {
+      overdueCount++;
+      overdueAmount = round2(overdueAmount + remaining);
+    }
   }
   return {
     totalLent,
@@ -314,6 +322,8 @@ export function calculateSummary(records: Record[]): Summary {
     settlementRate: records.length > 0 ? Math.round((settledCount / records.length) * 100) : 0,
     totalRecords: records.length,
     settledRecords: settledCount,
+    overdueCount,
+    overdueAmount,
   };
 }
 
@@ -461,6 +471,61 @@ export function resolveOnboardingState({
   return { hasCompletedOnboarding, shouldPersistFlag, loadedRecords, loadedSettings };
 }
 
+const INR_CURRENCIES = new Set(["₹", "Rs.", "Rs", "INR"]);
+
+function formatSimpleAmount(n: number, currency: string): string {
+  const safe = Number.isFinite(n) ? Math.abs(n) : 0;
+  const isInr = INR_CURRENCIES.has(currency.trim());
+  const hasDecimals = safe % 1 !== 0;
+  return `${currency}${safe.toLocaleString(isInr ? "en-IN" : "en-US", {
+    minimumFractionDigits: hasDecimals ? 2 : 0,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function escapeCsvCell(value: string): string {
+  // Prefix formula triggers to neutralize spreadsheet formula injection
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+/** Export records as an RFC-4180 CSV string with formula-injection protection. */
+export function recordsToCsv(records: Record[], currency: string): string {
+  const headers = [
+    "Name",
+    "Type",
+    "Currency",
+    "Amount",
+    "Paid",
+    "Remaining",
+    "Status",
+    "Date",
+    "Due Date",
+    "Settled Date",
+    "Note",
+  ];
+  const rows = records.map((r) => {
+    const remaining = r.settled ? 0 : round2(Math.max(0, r.amount - r.paid_amount));
+    const status = r.settled ? "Settled" : isRecordOverdue(r) ? "Overdue" : "Pending";
+    return [
+      r.name,
+      r.type === "lent" ? "Lent" : "Borrowed",
+      currency,
+      r.amount.toFixed(2),
+      r.paid_amount.toFixed(2),
+      remaining.toFixed(2),
+      status,
+      r.date,
+      r.due_date,
+      r.settled_date,
+      r.note,
+    ]
+      .map((cell) => escapeCsvCell(String(cell ?? "")))
+      .join(",");
+  });
+  return [headers.map(escapeCsvCell).join(","), ...rows].join("\n");
+}
+
 export interface DueReminderSpec {
   identifier: string;
   title: string;
@@ -487,11 +552,7 @@ export function buildDueReminderSpec(
   }
 
   const remaining = round2(Math.max(0, record.amount - record.paid_amount));
-  const hasDecimals = remaining % 1 !== 0;
-  const amtText = `${currency}${remaining.toLocaleString("en-US", {
-    minimumFractionDigits: hasDecimals ? 2 : 0,
-    maximumFractionDigits: 2,
-  })}`;
+  const amtText = formatSimpleAmount(remaining, currency);
   const title =
     record.type === "lent"
       ? `Payment due from ${record.name}`

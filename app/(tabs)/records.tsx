@@ -1,13 +1,15 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import React, { useState } from "react";
-import { FlatList, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { useLocalSearchParams } from "expo-router";
+import React, { useEffect, useState } from "react";
+import { FlatList, Platform, RefreshControl, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AddRecordModal } from "@/components/AddRecordModal";
 import { FadeInView } from "@/components/FadeInView";
 import { RecordCard } from "@/components/RecordCard";
 import { useStorage } from "@/context/StorageContext";
 import { useColors } from "@/hooks/useColors";
+import { confirmAction } from "@/lib/confirm";
 import { formatAmount } from "@/lib/format";
 import type { FilterType, Record, SortType } from "@/types";
 
@@ -30,7 +32,8 @@ const SORTS: { label: string; value: SortType }[] = [
 export default function RecordsScreen() {
   const c = useColors();
   const insets = useSafeAreaInsets();
-  const { markSettled, deleteRecord, getFilteredRecords, getSummary, settings } = useStorage();
+  const params = useLocalSearchParams<{ filter?: string }>();
+  const { markSettled, deleteRecord, getFilteredRecords, getSummary, settings, refresh } = useStorage();
 
   const [filter, setFilter] = useState<FilterType>("all");
   const [sort, setSort] = useState<SortType>("newest");
@@ -38,6 +41,20 @@ export default function RecordsScreen() {
   const [editRecord, setEditRecord] = useState<Record | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [openPayment, setOpenPayment] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  useEffect(() => {
+    const f = params.filter;
+    if (f && FILTERS.some((item) => item.value === f)) {
+      setFilter(f as FilterType);
+    }
+  }, [params.filter]);
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await refresh();
+    setRefreshing(false);
+  };
 
   const records = getFilteredRecords(filter, search, sort);
   const summary = getSummary();
@@ -132,7 +149,7 @@ export default function RecordsScreen() {
       <FlatList
         data={records}
         keyExtractor={r => r.id}
-        scrollEnabled={records.length > 0}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={c.primary} />}
         contentContainerStyle={[styles.list, { paddingBottom: Platform.OS === "web" ? 100 : insets.bottom + 90 }]}
         ListEmptyComponent={() => (
           <View style={styles.empty}>
@@ -150,7 +167,17 @@ export default function RecordsScreen() {
             onSettle={async id => { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success); await markSettled(id); }}
             onEdit={r => { setOpenPayment(false); setEditRecord(r); setShowModal(true); }}
             onPay={r => { setOpenPayment(true); setEditRecord(r); setShowModal(true); }}
-            onDelete={async id => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy); await deleteRecord(id); }}
+            onDelete={id =>
+              confirmAction(
+                "Delete record?",
+                `Delete "${item.name}" (${formatAmount(item.amount, currency, false)})? This cannot be undone.`,
+                "Delete",
+                async () => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+                  await deleteRecord(id);
+                },
+              )
+            }
           />
         )}
       />

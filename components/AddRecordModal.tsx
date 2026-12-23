@@ -8,7 +8,9 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { useStorage } from "@/context/StorageContext";
-import { isValidDDMMYYYY, parseRecordDate, todayStr } from "@/lib/ledger";
+import { confirmAction } from "@/lib/confirm";
+import { formatAmount } from "@/lib/format";
+import { isValidDDMMYYYY, parseRecordDate, round2, todayStr } from "@/lib/ledger";
 import type { Record } from "@/types";
 
 function shiftDateStr(current: string, deltaDays: number): string {
@@ -135,13 +137,14 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
 
   const handleQuickAddAmount = (addVal: number) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const currentVal = parseFloat(amount) || 0;
-    setAmount(String(currentVal + addVal));
+    const currentVal = parseFloat(amount);
+    const next = round2((Number.isFinite(currentVal) ? currentVal : 0) + addVal);
+    setAmount(String(next));
   };
 
   const currency = settings.currency;
   const btnBgColor = type === "lent" ? c.primary : c.danger;
-  const btnTextColor = type === "lent" ? "#000" : "#fff";
+  const btnTextColor = type === "lent" ? c.primaryForeground : "#fff";
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
@@ -266,6 +269,15 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
               >
                 <Feather name="chevron-right" size={18} color={c.text} />
               </TouchableOpacity>
+              {date.length > 0 && (
+                <TouchableOpacity
+                  accessibilityLabel="Clear date"
+                  style={[styles.dateStepBtn, { backgroundColor: c.card, borderColor: c.border }]}
+                  onPress={() => setDate("")}
+                >
+                  <Feather name="x" size={16} color={c.text3} />
+                </TouchableOpacity>
+              )}
             </View>
             {/* Quick Date Chips */}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
@@ -371,7 +383,21 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
                       <Text style={[styles.payAmt, { color: c.primary, fontFamily: "Inter_600SemiBold" }]}>{currency}{p.amount.toLocaleString()}</Text>
                       <Text style={[styles.payMeta, { color: c.text3, fontFamily: "Inter_400Regular" }]}>{p.date}{p.note ? ` • ${p.note}` : ""}</Text>
                     </View>
-                    <TouchableOpacity onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy); deletePayment(activeRecord.id, p.id); }}>
+                    <TouchableOpacity
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      accessibilityLabel="Delete payment"
+                      onPress={() =>
+                        confirmAction(
+                          "Delete payment?",
+                          `Remove ${formatAmount(p.amount, currency, false)} payment from ${p.date}?`,
+                          "Delete",
+                          async () => {
+                            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+                            await deletePayment(activeRecord.id, p.id);
+                          },
+                        )
+                      }
+                    >
                       <Feather name="trash-2" size={16} color={c.danger} />
                     </TouchableOpacity>
                   </View>
@@ -380,7 +406,19 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
                 {!activeRecord.settled && (
                   showPaymentForm ? (
                     <View style={[styles.payForm, { backgroundColor: c.card, borderColor: c.border }]}>
-                      <Text style={[styles.label, { color: c.text2, fontFamily: "Inter_500Medium" }]}>PAYMENT AMOUNT</Text>
+                      <View style={styles.payLabelRow}>
+                        <Text style={[styles.label, { color: c.text2, fontFamily: "Inter_500Medium", marginTop: 0 }]}>PAYMENT AMOUNT</Text>
+                        <TouchableOpacity
+                          onPress={() => {
+                            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                            setPayAmount(String(round2(Math.max(0, activeRecord.amount - activeRecord.paid_amount))));
+                          }}
+                        >
+                          <Text style={[styles.payFullText, { color: c.primary, fontFamily: "Inter_600SemiBold" }]}>
+                            Pay Full ({formatAmount(Math.max(0, activeRecord.amount - activeRecord.paid_amount), currency, false)})
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
                       <TextInput
                         placeholder={`Max ${currency}${(activeRecord.amount - activeRecord.paid_amount).toLocaleString()}`}
                         placeholderTextColor={c.text3}
@@ -482,10 +520,12 @@ const styles = StyleSheet.create({
   payMeta: { fontSize: 12, marginTop: 2 },
   paySection: { marginTop: 8 },
   payForm: { borderRadius: 14, borderWidth: 1, padding: 16, gap: 8, marginTop: 10 },
+  payLabelRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 4 },
+  payFullText: { fontSize: 12 },
   payFormBtns: { flexDirection: "row", gap: 8, marginTop: 10 },
-  ghostBtn: { flex: 1, borderWidth: 1, borderRadius: 12, paddingVertical: 12, alignItems: "center" },
+  ghostBtn: { flex: 1, borderWidth: 1, borderRadius: 12, minHeight: 48, justifyContent: "center", alignItems: "center" },
   ghostBtnText: { fontSize: 14 },
-  primaryBtn: { flex: 1, borderRadius: 12, paddingVertical: 12, alignItems: "center" },
+  primaryBtn: { flex: 1, borderRadius: 12, minHeight: 48, justifyContent: "center", alignItems: "center" },
   primaryBtnText: { fontSize: 14 },
   addPayBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, padding: 14, borderRadius: 14, borderWidth: 1, marginTop: 8 },
   addPayBtnText: { fontSize: 14 },

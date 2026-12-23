@@ -1,5 +1,5 @@
 import React from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useColors } from "@/hooks/useColors";
 
 interface Props {
@@ -7,16 +7,35 @@ interface Props {
   value: string;
   color?: string;
   subtitle?: string;
+  onPress?: () => void;
 }
 
-export function StatCard({ title, value, color, subtitle }: Props) {
+export function StatCard({ title, value, color, subtitle, onPress }: Props) {
   const c = useColors();
   const valueColor = color ?? c.text;
-  return (
-    <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
+  const content = (
+    <>
       <Text style={[styles.title, { color: c.text3, fontFamily: "Inter_500Medium" }]}>{title}</Text>
       <Text style={[styles.value, { color: valueColor, fontFamily: "Inter_700Bold" }]} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
       {subtitle ? <Text style={[styles.subtitle, { color: c.text3, fontFamily: "Inter_400Regular" }]}>{subtitle}</Text> : null}
+    </>
+  );
+
+  if (onPress) {
+    return (
+      <TouchableOpacity
+        activeOpacity={0.8}
+        onPress={onPress}
+        style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}
+      >
+        {content}
+      </TouchableOpacity>
+    );
+  }
+
+  return (
+    <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
+      {content}
     </View>
   );
 }

@@ -164,6 +164,23 @@ export default function HomeScreen() {
           </View>
         </View>
 
+        {summary.overdueCount > 0 && (
+          <TouchableOpacity
+            activeOpacity={0.85}
+            style={[styles.overdueBanner, { backgroundColor: c.danger + "15", borderColor: c.danger + "45" }]}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              router.push({ pathname: "/records", params: { filter: "overdue" } });
+            }}
+          >
+            <Feather name="alert-circle" size={18} color={c.danger} />
+            <Text style={[styles.overdueText, { color: c.danger, fontFamily: "Inter_600SemiBold" }]}>
+              {summary.overdueCount} overdue ({fmt(summary.overdueAmount, currency)})
+            </Text>
+            <Feather name="chevron-right" size={16} color={c.danger} />
+          </TouchableOpacity>
+        )}
+
         {/* Quick Actions */}
         <Text style={[styles.sectionTitle, { color: c.text, fontFamily: "Inter_700Bold" }]}>Quick Actions</Text>
         <View style={styles.quickActions}>
@@ -185,12 +202,34 @@ export default function HomeScreen() {
         {/* Stats Grid */}
         <View style={styles.statsGrid}>
           <View style={styles.statsRow}>
-            <StatCard title="TOTAL LENT" value={fmt(summary.totalLent, currency)} color={c.primary} />
-            <StatCard title="TOTAL BORROWED" value={fmt(summary.totalBorrowed, currency)} color={c.danger} />
+            <StatCard
+              title="TOTAL LENT"
+              value={fmt(summary.totalLent, currency)}
+              color={c.primary}
+              onPress={() => router.push({ pathname: "/records", params: { filter: "lent" } })}
+            />
+            <StatCard
+              title="TOTAL BORROWED"
+              value={fmt(summary.totalBorrowed, currency)}
+              color={c.danger}
+              onPress={() => router.push({ pathname: "/records", params: { filter: "borrowed" } })}
+            />
           </View>
           <View style={styles.statsRow}>
-            <StatCard title="RECEIVABLE" value={fmt(summary.pendingReceivable, currency)} color={c.blue} subtitle="pending" />
-            <StatCard title="PAYABLE" value={fmt(summary.pendingPayable, currency)} color={c.orange} subtitle="pending" />
+            <StatCard
+              title="RECEIVABLE"
+              value={fmt(summary.pendingReceivable, currency)}
+              color={c.blue}
+              subtitle="pending"
+              onPress={() => router.push({ pathname: "/records", params: { filter: "pending" } })}
+            />
+            <StatCard
+              title="PAYABLE"
+              value={fmt(summary.pendingPayable, currency)}
+              color={c.orange}
+              subtitle="pending"
+              onPress={() => router.push({ pathname: "/records", params: { filter: "pending" } })}
+            />
           </View>
         </View>
 
@@ -298,7 +337,9 @@ const styles = StyleSheet.create({
   seeAllBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 14, borderRadius: 12, borderWidth: 1 },
   seeAllText: { fontSize: 15 },
   fab: { position: "absolute", right: 20, width: 58, height: 58, borderRadius: 29, alignItems: "center", justifyContent: "center", shadowColor: "#000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 8 },
-  fabOverlay: { flex: 1, justifyContent: "flex-end" },
+  fabOverlay: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.45)" },
+  overdueBanner: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 14, borderWidth: 1 },
+  overdueText: { flex: 1, fontSize: 13 },
   fabMenu: { position: "absolute", right: 20, left: 20, borderRadius: 20, borderWidth: 1, padding: 16, gap: 10 },
   fabMenuBtn: { flexDirection: "row", alignItems: "center", gap: 10, padding: 16, borderRadius: 14 },
   fabMenuText: { fontSize: 16 },

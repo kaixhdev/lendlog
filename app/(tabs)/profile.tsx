@@ -1,4 +1,5 @@
 import { Feather } from "@expo/vector-icons";
+import Constants from "expo-constants";
 import * as DocumentPicker from "expo-document-picker";
 import { File, Paths } from "expo-file-system";
 import * as Haptics from "expo-haptics";
@@ -6,9 +7,8 @@ import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { useRouter } from "expo-router";
 import * as Sharing from "expo-sharing";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
-  Alert,
   Modal,
   Platform,
   Pressable,
@@ -26,6 +26,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStorage } from "@/context/StorageContext";
 import { useThemeContext } from "@/context/ThemeContext";
 import { useColors } from "@/hooks/useColors";
+import { confirmAction, showNotice } from "@/lib/confirm";
+import { recordsToCsv } from "@/lib/ledger";
 
 export default function ProfileScreen() {
   const c = useColors();
@@ -41,6 +43,9 @@ export default function ProfileScreen() {
   const [restoring, setRestoring] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
+  const clearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const appVersion = Constants.expoConfig?.version ?? "1.0.6";
 
   const topPad = Platform.OS === "web" ? 60 : insets.top;
   const modalTopPad = Math.max(insets.top, Platform.OS === "android" ? (StatusBar.currentHeight || 28) : 20);
@@ -50,13 +55,20 @@ export default function ProfileScreen() {
     setCurrency(settings.currency);
   }, [settings.profileName, settings.currency]);
 
+  useEffect(() => {
+    if (!showSettings) setConfirmClear(false);
+    return () => {
+      if (clearTimerRef.current) clearTimeout(clearTimerRef.current);
+    };
+  }, [showSettings]);
+
   const summary = getSummary();
   const people = getPeople();
 
   const pickPhoto = async () => {
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (status !== "granted") {
-      Alert.alert("Permission needed", "Allow photo library access to set a profile photo.");
+      showNotice("Permission needed", "Allow photo library access to set a profile photo.");
       return;
     }
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -89,14 +101,55 @@ export default function ProfileScreen() {
   };
 
   const handleSaveName = async () => {
-    if (!name.trim()) { Alert.alert("Name required"); return; }
+    if (!name.trim()) { showNotice("Name required"); return; }
     await saveSettings({ profileName: name.trim() });
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     setEditingName(false);
   };
 
   const handleSaveCurrency = async () => {
-    await saveSettings({ currency: currency.trim() || "Rs." });
+    const nextCurrency = currency.trim() || "Rs.";
+    setCurrency(nextCurrency);
+    await saveSettings({ currency: nextCurrency });
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    showNotice("Currency saved", `Amounts will now display with "${nextCurrency}".`);
+  };
+
+  const shareOrDownloadText = async (
+    filename: string,
+    content: string,
+    mimeType: string,
+    dialogTitle: string,
+    uti: string,
+  ) => {
+    if (Platform.OS === "web") {
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      return;
+    }
+    const file = new File(Paths.cache, filename);
+    file.create({ overwrite: true });
+    file.write(content);
+    const canShare = await Sharing.isAvailableAsync();
+    if (canShare) {
+      try {
+        await Sharing.shareAsync(file.uri, { mimeType, dialogTitle, UTI: uti });
+      } finally {
+        try { file.delete(); } catch {}
+      }
+    } else {
+      const persistent = new File(Paths.document, filename);
+      persistent.create({ overwrite: true });
+      persistent.write(content);
+      try { file.delete(); } catch {}
+      showNotice("File saved", `Saved to:\n${persistent.uri}`);
+    }
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
   };
 
@@ -110,48 +163,43 @@ export default function ProfileScreen() {
         null,
         2,
       );
-      const dateStr = new Date().toISOString().split("T")[0]; // e.g. 2025-06-08
-      const filename = `lendlog_backup_${dateStr}.json`;
-
-      if (Platform.OS === "web") {
-        // Web: download via browser
-        const blob = new Blob([payload], { type: "application/json" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = filename;
-        a.click();
-        URL.revokeObjectURL(url);
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      } else {
-        // Native: write to cache directory, share, then remove temporary plaintext file
-        const file = new File(Paths.cache, filename);
-        file.create({ overwrite: true });
-        file.write(payload);
-        const canShare = await Sharing.isAvailableAsync();
-        if (canShare) {
-          try {
-            await Sharing.shareAsync(file.uri, {
-              mimeType: "application/json",
-              dialogTitle: "Save LendLog Backup",
-              UTI: "public.json",
-            });
-          } finally {
-            try { file.delete(); } catch {}
-          }
-        } else {
-          const persistent = new File(Paths.document, filename);
-          persistent.create({ overwrite: true });
-          persistent.write(payload);
-          try { file.delete(); } catch {}
-          Alert.alert("Backup saved", `File saved to:\n${persistent.uri}`);
-        }
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      }
+      const dateStr = new Date().toISOString().split("T")[0];
+      await shareOrDownloadText(
+        `lendlog_backup_${dateStr}.json`,
+        payload,
+        "application/json",
+        "Save LendLog Backup",
+        "public.json",
+      );
     } catch {
-      Alert.alert("Backup failed", "Unable to export backup data. Please try again.");
+      showNotice("Backup failed", "Unable to export backup data. Please try again.");
     } finally {
       setBackingUp(false);
+    }
+  };
+
+  /** Export all records as a spreadsheet-safe CSV statement */
+  const handleExportCsv = async () => {
+    if (exportingCsv) return;
+    if (records.length === 0) {
+      showNotice("No records", "Add at least one record before exporting CSV.");
+      return;
+    }
+    setExportingCsv(true);
+    try {
+      const csv = recordsToCsv(records, settings.currency);
+      const dateStr = new Date().toISOString().split("T")[0];
+      await shareOrDownloadText(
+        `lendlog_statement_${dateStr}.csv`,
+        csv,
+        "text/csv",
+        "Export LendLog CSV Statement",
+        "public.comma-separated-values-text",
+      );
+    } catch {
+      showNotice("Export failed", "Unable to export CSV statement. Please try again.");
+    } finally {
+      setExportingCsv(false);
     }
   };
 
@@ -198,7 +246,7 @@ export default function ProfileScreen() {
       const content = await file.text();
       parseAndConfirmRestore(content);
     } catch {
-      Alert.alert("Import failed", "Could not read the backup file. Make sure it is a valid LendLog backup (.json).");
+      showNotice("Import failed", "Could not read the backup file. Make sure it is a valid LendLog backup (.json).");
     } finally {
       setRestoring(false);
     }
@@ -208,50 +256,31 @@ export default function ProfileScreen() {
     try {
       const data = JSON.parse(content.trim()) as { records?: unknown[]; settings?: Record<string, unknown> };
       if (!Array.isArray(data.records)) {
-        if (Platform.OS === "web") window.alert("This file is not a valid LendLog backup.");
-        else Alert.alert("Invalid backup", "This file is not a valid LendLog backup.");
+        showNotice("Invalid backup", "This file is not a valid LendLog backup.");
         return;
       }
       const msg = `This will replace ALL current data with ${data.records.length} record${data.records.length !== 1 ? "s" : ""} from the backup. This cannot be undone.`;
-      if (Platform.OS === "web") {
-        if (window.confirm(msg)) {
-          await restoreData(data.records as never, data.settings ?? {});
-          window.alert("Your data has been restored successfully.");
-        }
-        return;
-      }
-      Alert.alert(
-        "Restore data?",
-        msg,
-        [
-          { text: "Cancel", style: "cancel" },
-          {
-            text: "Restore",
-            style: "destructive",
-            onPress: async () => {
-              Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-              await restoreData(data.records as never, data.settings ?? {});
-              Alert.alert("Restored!", "Your data has been restored successfully.");
-            },
-          },
-        ],
-      );
+      confirmAction("Restore data?", msg, "Restore", async () => {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        await restoreData(data.records as never, data.settings ?? {});
+        showNotice("Restored!", "Your data has been restored successfully.");
+      });
     } catch {
-      if (Platform.OS === "web") window.alert("Could not parse the backup file.");
-      else Alert.alert("Invalid JSON", "Could not parse the backup file.");
+      showNotice("Invalid JSON", "Could not parse the backup file.");
     }
   };
 
   const handleClearAll = async () => {
     if (!confirmClear) {
       setConfirmClear(true);
-      setTimeout(() => setConfirmClear(false), 4000);
+      if (clearTimerRef.current) clearTimeout(clearTimerRef.current);
+      clearTimerRef.current = setTimeout(() => setConfirmClear(false), 4000);
       return;
     }
     setConfirmClear(false);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
     await clearAllRecords();
-    Alert.alert("Done", "All records have been cleared.");
+    showNotice("Done", "All records have been cleared.");
   };
 
   return (
@@ -363,7 +392,7 @@ export default function ProfileScreen() {
           </View>
           <View style={{ flex: 1 }}>
             <Text style={[styles.aboutName, { color: c.text, fontFamily: "Inter_700Bold" }]}>LendLog</Text>
-            <Text style={[styles.aboutVersion, { color: c.text3, fontFamily: "Inter_400Regular" }]}>Version 1.0.6</Text>
+            <Text style={[styles.aboutVersion, { color: c.text3, fontFamily: "Inter_400Regular" }]}>Version {appVersion}</Text>
           </View>
         </View>
         <Text style={[styles.aboutDesc, { color: c.text2, fontFamily: "Inter_400Regular" }]}>
@@ -458,6 +487,25 @@ export default function ProfileScreen() {
                   </Text>
                 </View>
                 <Feather name="share" size={16} color={c.primary} />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.actionRow, { backgroundColor: c.orange + "15", borderColor: c.orange + "40", opacity: exportingCsv ? 0.6 : 1 }]}
+                onPress={handleExportCsv}
+                disabled={exportingCsv}
+              >
+                <View style={[styles.actionIcon, { backgroundColor: c.orange + "25" }]}>
+                  <Feather name="file-text" size={18} color={c.orange} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.actionLabel, { color: c.orange, fontFamily: "Inter_600SemiBold" }]}>
+                    {exportingCsv ? "Exporting…" : "Export CSV Statement"}
+                  </Text>
+                  <Text style={[styles.actionDesc, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
+                    Spreadsheet-friendly table of {records.length} record{records.length !== 1 ? "s" : ""}
+                  </Text>
+                </View>
+                <Feather name="share" size={16} color={c.orange} />
               </TouchableOpacity>
 
               <TouchableOpacity

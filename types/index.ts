@@ -39,6 +39,8 @@ export interface Summary {
   settlementRate: number;
   totalRecords: number;
   settledRecords: number;
+  overdueCount: number;
+  overdueAmount: number;
 }
 
 export interface MonthlyData {

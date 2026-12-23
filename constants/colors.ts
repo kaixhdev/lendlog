@@ -38,7 +38,7 @@ const colors = {
     border: "#E0E0E0",
     nav: "#FFFFFF",
     primary: "#009E3E",
-    primaryForeground: "#FFFFFF",
+    primaryForeground: "#000000",
     danger: "#D93636",
     blue: "#2A7FE0",
     orange: "#E08A00",

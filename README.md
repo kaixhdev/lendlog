@@ -13,7 +13,7 @@ No accounts. No cloud servers. No ads. Your financial records never leave your d
   <a href="https://github.com/kaixhdev/lendlog/releases/latest">
     <img src="https://img.shields.io/badge/Download_APK-Latest_Release-00C853?style=for-the-badge&logo=android&logoColor=white" alt="Download APK"/>
   </a>
-  <img src="https://img.shields.io/badge/Version-1.0.6-181818?style=for-the-badge" alt="Version 1.0.6"/>
+  <img src="https://img.shields.io/badge/Version-1.0.7-181818?style=for-the-badge" alt="Version 1.0.7"/>
   <img src="https://img.shields.io/badge/100%25_Offline-No_Trackers-181818?style=for-the-badge" alt="100% Offline"/>
   <img src="https://img.shields.io/badge/License-MIT-181818?style=for-the-badge" alt="MIT License"/>
 </p>
@@ -55,11 +55,12 @@ No accounts. No cloud servers. No ads. Your financial records never leave your d
 
 - **Live Net Balance:** Instantly see total lent, total borrowed, pending receivable, pending payable, and your overall net balance.
 - **Installments & Partial Repayments:** Log partial payments against any open record with automatic balance updates and auto-settlement when paid in full.
-- **People Directory:** View consolidated net balances per person, inspect per-contact history, rename contacts, or settle/clear all records for a person.
-- **Smart Filters & Overdue Alerts:** Search by name or note, filter by *All*, *Lent*, *Borrowed*, *Pending*, *Overdue*, or *Settled*, and spot past-due loans at a glance.
-- **Visual Analytics:** Track settlement rate, Lent vs. Borrowed donut breakdown, 6-month overview chart, and top debtors/creditors.
+- **People Directory:** Search and filter contacts (*All*, *Owes You*, *You Owe*, *Settled*), view consolidated net balances, inspect full per-contact history, rename contacts, or settle/clear all records for a person.
+- **Smart Filters & Overdue Alerts:** Search by name or note, filter by *All*, *Lent*, *Borrowed*, *Pending*, *Overdue*, or *Settled*, and jump straight to past-due loans from Home or Analytics.
+- **Interactive Analytics:** Track settlement rate, Lent vs. Borrowed SVG donut breakdown, tappable 6-month overview chart, and clickable top debtors/creditors.
+- **Due-Date Reminders:** Local 9:00 AM notifications for unsettled loans with due dates.
 - **Multi-Currency & Custom Themes:** Supports INR (`₹`, `Rs.`), USD (`$`), EUR (`€`), GBP (`£`), AED, CAD, AUD, or any custom symbol, with Dark, Light, and System themes.
-- **Portable JSON Backups:** Export your full ledger to JSON and restore on any device in seconds — no login required.
+- **Portable Backups & CSV Export:** Export your full ledger to JSON or a spreadsheet-safe CSV statement and restore JSON backups on any device in seconds — no login required.
 - **In-App Update Check:** Automatically notifies you when a new GitHub Release is published and takes you straight to the release page.
 
 ---

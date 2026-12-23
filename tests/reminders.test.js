@@ -27,4 +27,12 @@ describe("LendLog Due Date Reminder Tests", () => {
     assert.strictEqual(buildDueReminderSpec(noDue, "$", now), null);
     assert.strictEqual(buildDueReminderSpec(pastDue, "$", now), null);
   });
+
+  test("buildDueReminderSpec formats INR amounts with Indian digit grouping", () => {
+    const now = new Date(2026, 11, 9, 10, 0, 0);
+    const rec = { ...createRecordObj("Rohan", 125000, "lent", "", "09/12/2026", "12/12/2026"), id: "r5" };
+    const spec = buildDueReminderSpec(rec, "₹", now);
+    assert.ok(spec);
+    assert.ok(spec.body.includes("₹1,25,000"), `Expected Indian grouping, got: ${spec.body}`);
+  });
 });

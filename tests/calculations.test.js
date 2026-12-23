@@ -14,6 +14,7 @@ const {
   settleAllForInList,
   calculateSummary,
   calculatePeopleStats,
+  recordsToCsv,
   sanitizeRestoredRecords,
   sanitizeRestoredSettings,
 } = require("../lib/ledger.ts");
@@ -169,5 +170,22 @@ describe("LendLog Core Calculation & Financial Integrity Tests", () => {
     const filtered = filterAndSortRecords([overdueRec, settledOverdue], "overdue", "", "newest");
     assert.strictEqual(filtered.length, 1);
     assert.strictEqual(filtered[0].id, "1");
+
+    const summary = calculateSummary([overdueRec, dueTodayRec, settledOverdue], now);
+    assert.strictEqual(summary.overdueCount, 1);
+    assert.strictEqual(summary.overdueAmount, 100);
+  });
+
+  test("recordsToCsv escapes quotes, commas, and neutralizes spreadsheet formula injection", () => {
+    const rec = {
+      ...createRecordObj('=cmd|"calc"', 1500, "lent", "Lunch, with \"Bob\"", "01/12/2026", "05/12/2026"),
+      id: "csv1",
+    };
+    const csv = recordsToCsv([rec], "$");
+    const lines = csv.split("\n");
+    assert.strictEqual(lines.length, 2);
+    assert.ok(lines[0].includes('"Name","Type","Currency"'));
+    assert.ok(lines[1].startsWith('"\'=cmd|""calc"""'));
+    assert.ok(lines[1].includes('"Lunch, with ""Bob"""'));
   });
 });
