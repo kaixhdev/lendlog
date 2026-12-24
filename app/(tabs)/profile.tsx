@@ -96,17 +96,25 @@ export default function ProfileScreen() {
 
   const handleSaveName = async () => {
     if (!name.trim()) { showNotice("Name required"); return; }
-    await saveSettings({ profileName: name.trim() });
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setEditingName(false);
+    try {
+      await saveSettings({ profileName: name.trim() });
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setEditingName(false);
+    } catch {
+      showNotice("Save failed", "Could not save profile name.");
+    }
   };
 
   const handleSaveCurrency = async () => {
     const nextCurrency = currency.trim() || "Rs.";
-    setCurrency(nextCurrency);
-    await saveSettings({ currency: nextCurrency });
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    showNotice("Currency saved", `Amounts will now display with "${nextCurrency}".`);
+    try {
+      await saveSettings({ currency: nextCurrency });
+      setCurrency(nextCurrency);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      showNotice("Currency saved", `Amounts will now display with "${nextCurrency}".`);
+    } catch {
+      showNotice("Save failed", "Could not save currency.");
+    }
   };
 
   const shareOrDownloadText = async (
@@ -132,11 +140,7 @@ export default function ProfileScreen() {
     file.write(content);
     const canShare = await Sharing.isAvailableAsync();
     if (canShare) {
-      try {
-        await Sharing.shareAsync(file.uri, { mimeType, dialogTitle, UTI: uti });
-      } finally {
-        try { file.delete(); } catch {}
-      }
+      await Sharing.shareAsync(file.uri, { mimeType, dialogTitle, UTI: uti });
     } else {
       const persistent = new File(Paths.document, filename);
       persistent.create({ overwrite: true });
@@ -250,7 +254,12 @@ export default function ProfileScreen() {
 
   const parseAndConfirmRestore = async (content: string) => {
     try {
-      const data = JSON.parse(content.trim()) as { records?: unknown[]; settings?: Record<string, unknown> };
+      const raw = JSON.parse(content.trim()) as unknown;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        showNotice("Invalid backup", "This file is not a valid LendLog backup.");
+        return;
+      }
+      const data = raw as { records?: unknown[]; settings?: Record<string, unknown> };
       if (!Array.isArray(data.records)) {
         showNotice("Invalid backup", "This file is not a valid LendLog backup.");
         return;
@@ -280,9 +289,13 @@ export default function ProfileScreen() {
       `Permanently delete all ${records.length} lending record${records.length !== 1 ? "s" : ""}? This cannot be undone.`,
       "Clear All",
       async () => {
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-        await clearAllRecords();
-        showNotice("Done", "All records have been cleared.");
+        try {
+          await clearAllRecords();
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+          showNotice("Done", "All records have been cleared.");
+        } catch {
+          showNotice("Error", "Could not clear records. Please try again.");
+        }
       },
     );
   };
@@ -311,7 +324,7 @@ export default function ProfileScreen() {
             </View>
           )}
           <View style={[styles.cameraBtn, { backgroundColor: c.primary }]}>
-            <Feather name="camera" size={13} color="#000" />
+            <Feather name="camera" size={13} color={c.primaryForeground} />
           </View>
         </Pressable>
 
@@ -339,7 +352,7 @@ export default function ProfileScreen() {
               returnKeyType="done"
             />
             <TouchableOpacity onPress={handleSaveName} style={[styles.iconBtn, { backgroundColor: c.primary }]}>
-              <Feather name="check" size={16} color="#000" />
+              <Feather name="check" size={16} color={c.primaryForeground} />
             </TouchableOpacity>
             <TouchableOpacity
               onPress={() => { setName(settings.profileName); setEditingName(false); }}
@@ -379,6 +392,7 @@ export default function ProfileScreen() {
           style={[styles.actionRow, { backgroundColor: c.card2, borderColor: c.border }]}
           onPress={() => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            setCurrency(settings.currency);
             setShowSettings(true);
           }}
           accessibilityLabel="Open Settings"
@@ -451,7 +465,7 @@ export default function ProfileScreen() {
                   onSubmitEditing={handleSaveCurrency}
                 />
                 <TouchableOpacity style={[styles.inlineBtn, { backgroundColor: c.primary }]} onPress={handleSaveCurrency}>
-                  <Text style={[styles.inlineBtnText, { fontFamily: "Inter_700Bold" }]}>Save</Text>
+                  <Text style={[styles.inlineBtnText, { color: c.primaryForeground, fontFamily: "Inter_700Bold" }]}>Save</Text>
                 </TouchableOpacity>
               </View>
             </Section>
@@ -631,7 +645,7 @@ const styles = StyleSheet.create({
   inlineRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   inlineInput: { flex: 1, height: 46, borderRadius: 12, borderWidth: 1, paddingHorizontal: 14, fontSize: 15 },
   inlineBtn: { height: 46, paddingHorizontal: 20, borderRadius: 12, alignItems: "center", justifyContent: "center" },
-  inlineBtnText: { fontSize: 14, color: "#000" },
+  inlineBtnText: { fontSize: 14 },
   settingRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   settingLabel: { fontSize: 15 },
   settingDesc: { fontSize: 13, marginTop: 2 },

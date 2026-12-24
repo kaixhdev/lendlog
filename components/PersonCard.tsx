@@ -4,6 +4,7 @@ import React, { useEffect, useRef } from "react";
 import { Animated, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useColors } from "@/hooks/useColors";
 import { formatAmount } from "@/lib/format";
+import { isPersonSettled } from "@/lib/ledger";
 import type { PersonStats } from "@/types";
 
 interface Props {
@@ -20,9 +21,10 @@ export function PersonCard({ person, currency, onTap, onLongPress }: Props) {
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const pressAnim = useRef(new Animated.Value(1)).current;
   const initial = person.name.charAt(0).toUpperCase();
+  const isAllSettled = isPersonSettled(person);
   const netPositive = person.netBalance >= 0;
   const netColor = person.netBalance === 0 ? c.text2 : netPositive ? c.primary : c.danger;
-  const avatarColor = netPositive ? c.primary : c.danger;
+  const avatarColor = isAllSettled ? c.primary : person.netBalance === 0 ? c.orange : netPositive ? c.primary : c.danger;
 
   useEffect(() => {
     try {
@@ -63,10 +65,20 @@ export function PersonCard({ person, currency, onTap, onLongPress }: Props) {
           </View>
           <View style={styles.right}>
             <Text style={[styles.balance, { color: netColor, fontFamily: "Inter_700Bold" }]}>
-              {person.netBalance === 0 ? "Settled" : (netPositive ? "+" : "-") + fmt(person.netBalance, currency)}
+              {isAllSettled
+                ? "Settled"
+                : person.netBalance === 0
+                  ? "Balanced"
+                  : (netPositive ? "+" : "-") + fmt(person.netBalance, currency)}
             </Text>
             <Text style={[styles.balanceSub, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
-              {person.netBalance === 0 ? "all clear" : netPositive ? "owes you" : "you owe"}
+              {isAllSettled
+                ? "all clear"
+                : person.netBalance === 0
+                  ? "offset pending"
+                  : netPositive
+                    ? "owes you"
+                    : "you owe"}
             </Text>
           </View>
           <Feather name="chevron-right" size={16} color={c.text3} style={{ marginLeft: 4 }} />

@@ -7,7 +7,7 @@ import { useColors } from "@/hooks/useColors";
 import { useStorage } from "@/context/StorageContext";
 import { confirmAction, showNotice } from "@/lib/confirm";
 import { formatAmount } from "@/lib/format";
-import { isRecordOverdue } from "@/lib/ledger";
+import { isPersonSettled, isRecordOverdue } from "@/lib/ledger";
 import type { PersonStats, Record } from "@/types";
 
 interface Props {
@@ -36,21 +36,21 @@ export function PersonModal({ person, visible, onClose, onEditRecord }: Props) {
   useEffect(() => {
     setShowRename(false);
     setShowAllTx(false);
-    if (editTimerRef.current) {
-      clearTimeout(editTimerRef.current);
-      editTimerRef.current = null;
-    }
+  }, [visible, person?.name]);
+
+  useEffect(() => {
     return () => {
       if (editTimerRef.current) {
         clearTimeout(editTimerRef.current);
         editTimerRef.current = null;
       }
     };
-  }, [visible, person?.name]);
+  }, []);
 
   if (!livePerson) return null;
 
   const modalTopPad = Math.max(insets.top, Platform.OS === "android" ? (StatusBar.currentHeight || 28) : 20);
+  const isAllSettled = isPersonSettled(livePerson);
   const netPositive = livePerson.netBalance >= 0;
   const netColor = livePerson.netBalance === 0 ? c.text2 : netPositive ? c.primary : c.danger;
   const sortedRecords = [...livePerson.records].sort((a, b) => b.created.localeCompare(a.created));
@@ -64,9 +64,13 @@ export function PersonModal({ person, visible, onClose, onEditRecord }: Props) {
       `Mark all unsettled records for ${livePerson.name} as settled?`,
       "Settle All",
       async () => {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        await settleAllFor(livePerson.name);
-        onClose();
+        try {
+          await settleAllFor(livePerson.name);
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          onClose();
+        } catch {
+          showNotice("Error", "Could not settle records. Please try again.");
+        }
       },
     );
   };
@@ -77,9 +81,13 @@ export function PersonModal({ person, visible, onClose, onEditRecord }: Props) {
       `Permanently delete all ${livePerson.recordCount} record${livePerson.recordCount !== 1 ? "s" : ""} for ${livePerson.name}? This cannot be undone.`,
       "Delete All",
       async () => {
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-        await deleteAllFor(livePerson.name);
-        onClose();
+        try {
+          await deleteAllFor(livePerson.name);
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+          onClose();
+        } catch {
+          showNotice("Error", "Could not delete records. Please try again.");
+        }
       },
     );
   };
@@ -90,11 +98,15 @@ export function PersonModal({ person, visible, onClose, onEditRecord }: Props) {
       showNotice("Name required", "Please enter a non-empty name.");
       return;
     }
-    await renamePerson(livePerson.name, trimmed);
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    setShowRename(false);
-    setNewName("");
-    onClose();
+    try {
+      await renamePerson(livePerson.name, trimmed);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setShowRename(false);
+      setNewName("");
+      onClose();
+    } catch {
+      showNotice("Error", "Could not rename contact. Please try again.");
+    }
   };
 
   const openTransaction = (r: Record) => {
@@ -131,14 +143,20 @@ export function PersonModal({ person, visible, onClose, onEditRecord }: Props) {
           <View style={[styles.netCard, { backgroundColor: c.greenCard, borderColor: c.border }]}>
             <Text style={[styles.netLabel, { color: c.text3, fontFamily: "Inter_400Regular" }]}>NET BALANCE</Text>
             <Text style={[styles.netValue, { color: netColor, fontFamily: "Inter_700Bold" }]}>
-              {livePerson.netBalance === 0 ? "All Settled" : (netPositive ? "+" : "-") + fmt(livePerson.netBalance, currency)}
+              {isAllSettled
+                ? "All Settled"
+                : livePerson.netBalance === 0
+                  ? "Balanced"
+                  : (netPositive ? "+" : "-") + fmt(livePerson.netBalance, currency)}
             </Text>
             <Text style={[styles.netSub, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
               {livePerson.netBalance > 0
                 ? `${livePerson.name} owes you`
                 : livePerson.netBalance < 0
                   ? `You owe ${livePerson.name}`
-                  : "No pending amounts"}
+                  : isAllSettled
+                    ? "No pending amounts"
+                    : "Offset pending"}
             </Text>
           </View>
 

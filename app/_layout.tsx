@@ -59,7 +59,7 @@ function RootLayoutShell({ fontsReady }: { fontsReady: boolean }) {
       SplashScreen.hideAsync().catch(() => {});
       return;
     }
-    const fallback = setTimeout(() => setSplashReady(true), 150);
+    const fallback = setTimeout(() => setSplashReady(true), 3400);
     return () => clearTimeout(fallback);
   }, [splashReady]);
 

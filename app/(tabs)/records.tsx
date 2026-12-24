@@ -5,11 +5,10 @@ import React, { useEffect, useState } from "react";
 import { FlatList, Platform, RefreshControl, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AddRecordModal } from "@/components/AddRecordModal";
-import { FadeInView } from "@/components/FadeInView";
 import { RecordCard } from "@/components/RecordCard";
 import { useStorage } from "@/context/StorageContext";
 import { useColors } from "@/hooks/useColors";
-import { confirmAction } from "@/lib/confirm";
+import { confirmAction, showNotice } from "@/lib/confirm";
 import { formatAmount } from "@/lib/format";
 import type { FilterType, Record, SortType } from "@/types";
 
@@ -67,7 +66,7 @@ export default function RecordsScreen() {
   const fmt = (n: number) => formatAmount(n, currency, true);
 
   return (
-    <FadeInView style={{ backgroundColor: c.background }}>
+    <View style={[styles.container, { backgroundColor: c.background }]}>
       {/* Header */}
       <View style={[styles.header, { paddingTop: topPad + 8, backgroundColor: c.background, borderBottomColor: c.border }]}>
         <View style={styles.titleRow}>
@@ -126,10 +125,14 @@ export default function RecordsScreen() {
           contentContainerStyle={styles.chips}
           renderItem={({ item }) => (
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityState={{ selected: filter === item.value }}
+              accessibilityLabel={`Filter by ${item.label}`}
+              hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
               onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setFilter(item.value); }}
               style={[styles.chip, { backgroundColor: filter === item.value ? c.primary : c.card, borderColor: filter === item.value ? c.primary : c.border }]}
             >
-              <Text style={[styles.chipText, { color: filter === item.value ? "#000" : c.text2, fontFamily: "Inter_600SemiBold" }]}>{item.label}</Text>
+              <Text style={[styles.chipText, { color: filter === item.value ? c.primaryForeground : c.text2, fontFamily: "Inter_600SemiBold" }]}>{item.label}</Text>
             </TouchableOpacity>
           )}
         />
@@ -143,6 +146,10 @@ export default function RecordsScreen() {
           contentContainerStyle={styles.chips}
           renderItem={({ item }) => (
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityState={{ selected: sort === item.value }}
+              accessibilityLabel={`Sort by ${item.label}`}
+              hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
               onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setSort(item.value); }}
               style={[styles.chip, { backgroundColor: sort === item.value ? c.card2 : "transparent", borderColor: sort === item.value ? c.primary : c.border }]}
             >
@@ -171,7 +178,14 @@ export default function RecordsScreen() {
           <RecordCard
             record={item}
             currency={currency}
-            onSettle={async id => { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success); await markSettled(id); }}
+            onSettle={async (id) => {
+              try {
+                await markSettled(id);
+                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+              } catch {
+                showNotice("Error", "Could not update record status.");
+              }
+            }}
             onEdit={r => { setOpenPayment(false); setEditRecord(r); setShowModal(true); }}
             onPay={r => { setOpenPayment(true); setEditRecord(r); setShowModal(true); }}
             onDelete={id =>
@@ -180,8 +194,12 @@ export default function RecordsScreen() {
                 `Delete "${item.name}" (${formatAmount(item.amount, currency, false)})? This cannot be undone.`,
                 "Delete",
                 async () => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-                  await deleteRecord(id);
+                  try {
+                    await deleteRecord(id);
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+                  } catch {
+                    showNotice("Error", "Could not delete record.");
+                  }
                 },
               )
             }
@@ -196,7 +214,7 @@ export default function RecordsScreen() {
         editRecord={editRecord}
         openPayment={openPayment}
       />
-    </FadeInView>
+    </View>
   );
 }
 
@@ -215,7 +233,7 @@ const styles = StyleSheet.create({
   summaryLabel: { fontSize: 11 },
   summaryDivider: { width: 1, height: 30, marginHorizontal: 8 },
   chips: { gap: 8, paddingBottom: 4 },
-  chip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20, borderWidth: 1 },
+  chip: { paddingHorizontal: 14, paddingVertical: 7, minHeight: 34, justifyContent: "center", borderRadius: 20, borderWidth: 1 },
   chipText: { fontSize: 13 },
   list: { padding: 16, gap: 0 },
   empty: { flex: 1, alignItems: "center", justifyContent: "center", paddingTop: 80, gap: 8 },

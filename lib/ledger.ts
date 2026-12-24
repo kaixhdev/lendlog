@@ -47,6 +47,17 @@ export function parseRecordDate(dateStr: string): Date | null {
     }
     return null;
   }
+  const yyyymmdd = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(trimmed);
+  if (yyyymmdd) {
+    const y = Number(yyyymmdd[1]);
+    const m = Number(yyyymmdd[2]) - 1;
+    const d = Number(yyyymmdd[3]);
+    const date = new Date(y, m, d);
+    if (date.getFullYear() === y && date.getMonth() === m && date.getDate() === d) {
+      return date;
+    }
+    return null;
+  }
   const parsed = new Date(trimmed);
   return isNaN(parsed.getTime()) ? null : parsed;
 }
@@ -69,7 +80,8 @@ export function createRecordObj(
   dueDate: string,
 ): Record {
   const trimmedName = (name || "").trim() || "Unknown";
-  const validAmount = Number.isFinite(amount) && amount > 0 ? round2(amount) : 0;
+  const roundedAmount = Number.isFinite(amount) ? round2(amount) : 0;
+  const validAmount = roundedAmount > 0 ? roundedAmount : 0;
   const now = new Date().toISOString();
   return {
     id: genId(),
@@ -122,10 +134,9 @@ export function updateRecordInList(records: Record[], id: string, data: Partial<
   const today = todayStr();
   return records.map((r) => {
     if (r.id !== id) return r;
-    const nextAmount =
-      data.amount !== undefined && Number.isFinite(data.amount) && data.amount > 0
-        ? round2(data.amount)
-        : r.amount;
+    const roundedCandidate =
+      data.amount !== undefined && Number.isFinite(data.amount) ? round2(data.amount) : 0;
+    const nextAmount = roundedCandidate > 0 ? roundedCandidate : r.amount;
     const trimmedCandidate = data.name !== undefined ? data.name.trim() : r.name;
     const nextName = trimmedCandidate || r.name;
     const paymentsSum = getPaymentsSum(r);
@@ -350,6 +361,12 @@ export function calculatePeopleStats(records: Record[]): PersonStats[] {
   return Array.from(map.values()).sort((a, b) => Math.abs(b.netBalance) - Math.abs(a.netBalance));
 }
 
+export function isPersonSettled(
+  p: Pick<PersonStats, "totalLent" | "totalBorrowed" | "records">,
+): boolean {
+  return p.totalLent === 0 && p.totalBorrowed === 0 && p.records.every((r) => r.settled);
+}
+
 export function calculateSummary(records: Record[], now = new Date()): Summary {
   let totalLent = 0;
   let totalBorrowed = 0;
@@ -413,63 +430,78 @@ export function sanitizeRestoredRecords(newRecords: unknown[]): Record[] {
   if (!Array.isArray(newRecords)) return [];
   const today = todayStr();
   const seenIds = new Set<string>();
-  return newRecords.filter(Boolean).map((item: any) => {
-    let id = typeof item.id === "string" && item.id ? item.id : genId();
-    while (seenIds.has(id)) {
-      id = genId();
-    }
-    seenIds.add(id);
-    const type: "lent" | "borrowed" = item.type === "borrowed" ? "borrowed" : "lent";
-    const name = typeof item.name === "string" && item.name.trim() ? item.name.trim() : "Unknown";
-    const rawAmt = Number(item.amount);
-    const amount = Number.isFinite(rawAmt) && rawAmt > 0 ? round2(rawAmt) : 0;
-    const payments: Payment[] = Array.isArray(item.payments)
-      ? item.payments.filter(Boolean).map((p: any) => {
-          const rawPay = Number(p.amount);
-          return {
-            id: typeof p.id === "string" && p.id ? p.id : genId(),
-            amount: Number.isFinite(rawPay) && rawPay > 0 ? round2(rawPay) : 0,
-            date: typeof p.date === "string" ? p.date : today,
-            note: typeof p.note === "string" ? p.note : "",
-          };
-        })
-      : [];
-    const paymentsSum = round2(payments.reduce((s, p) => s + p.amount, 0));
-    const rawPaid = Number(item.paid_amount);
-    const safePaid = Number.isFinite(rawPaid) && rawPaid > 0 ? rawPaid : 0;
-    const paid_amount = round2(Math.max(paymentsSum, safePaid));
-    const settled = Boolean(item.settled) || (amount > 0 && paid_amount >= amount);
-    const settledDate =
-      typeof item.settled_date === "string" && item.settled_date
-        ? item.settled_date
-        : settled
-          ? today
-          : "";
-    return {
-      id,
-      type,
-      name,
-      amount,
-      paid_amount,
-      note: typeof item.note === "string" ? item.note : "",
-      date: typeof item.date === "string" ? item.date : today,
-      due_date: typeof item.due_date === "string" ? item.due_date : "",
-      settled,
-      settled_date: settledDate,
-      payments,
-      created: typeof item.created === "string" ? item.created : new Date().toISOString(),
-      updated: typeof item.updated === "string" ? item.updated : new Date().toISOString(),
-    };
-  });
+  return newRecords
+    .filter(
+      (item): item is { [key: string]: unknown } =>
+        Boolean(item) && typeof item === "object" && !Array.isArray(item),
+    )
+    .map((item) => {
+      const rawId = typeof item.id === "string" ? item.id.trim() : "";
+      let id = rawId || genId();
+      while (seenIds.has(id)) {
+        id = genId();
+      }
+      seenIds.add(id);
+      const type: "lent" | "borrowed" = item.type === "borrowed" ? "borrowed" : "lent";
+      const name = typeof item.name === "string" && item.name.trim() ? item.name.trim() : "Unknown";
+      const rawAmt = Number(item.amount);
+      const roundedAmt = Number.isFinite(rawAmt) ? round2(rawAmt) : 0;
+      const amount = roundedAmt > 0 ? roundedAmt : 0;
+      const payments: Payment[] = Array.isArray(item.payments)
+        ? item.payments
+            .filter(
+              (p): p is { [key: string]: unknown } =>
+                Boolean(p) && typeof p === "object" && !Array.isArray(p),
+            )
+            .map((p) => {
+              const rawPay = Number(p.amount);
+              const payAmt = Number.isFinite(rawPay) ? round2(rawPay) : 0;
+              if (payAmt <= 0) return null;
+              const rawPayId = typeof p.id === "string" ? p.id.trim() : "";
+              return {
+                id: rawPayId || genId(),
+                amount: payAmt,
+                date: typeof p.date === "string" ? p.date : today,
+                note: typeof p.note === "string" ? p.note : "",
+              };
+            })
+            .filter((p): p is Payment => p !== null)
+        : [];
+      const paymentsSum = round2(payments.reduce((s, p) => s + p.amount, 0));
+      const rawPaid = Number(item.paid_amount);
+      const safePaid = Number.isFinite(rawPaid) && rawPaid > 0 ? rawPaid : 0;
+      const paid_amount = round2(Math.max(paymentsSum, safePaid));
+      const settled = Boolean(item.settled) || (amount > 0 && paid_amount >= amount);
+      const settledDate =
+        typeof item.settled_date === "string" && item.settled_date
+          ? item.settled_date
+          : settled
+            ? today
+            : "";
+      return {
+        id,
+        type,
+        name,
+        amount,
+        paid_amount,
+        note: typeof item.note === "string" ? item.note : "",
+        date: typeof item.date === "string" ? item.date : today,
+        due_date: typeof item.due_date === "string" ? item.due_date : "",
+        settled,
+        settled_date: settledDate,
+        payments,
+        created: typeof item.created === "string" ? item.created : new Date().toISOString(),
+        updated: typeof item.updated === "string" ? item.updated : new Date().toISOString(),
+      };
+    });
 }
 
-/** Allowlist-validate restored settings so untrusted backup JSON cannot inject invalid fields. */
-export function sanitizeRestoredSettings(raw: unknown): Partial<AppSettings> {
+function sanitizeSettingsFields(raw: unknown): Partial<AppSettings> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return { hasCompletedOnboarding: true };
+    return {};
   }
   const obj = raw as { [key: string]: unknown };
-  const safe: Partial<AppSettings> = { hasCompletedOnboarding: true };
+  const safe: Partial<AppSettings> = {};
   if (typeof obj.profileName === "string" && obj.profileName.trim()) {
     safe.profileName = obj.profileName.trim().slice(0, 60);
   }
@@ -482,7 +514,15 @@ export function sanitizeRestoredSettings(raw: unknown): Partial<AppSettings> {
   if (typeof obj.profilePhoto === "string" && obj.profilePhoto.trim()) {
     safe.profilePhoto = obj.profilePhoto.trim();
   }
+  if (typeof obj.hasCompletedOnboarding === "boolean") {
+    safe.hasCompletedOnboarding = obj.hasCompletedOnboarding;
+  }
   return safe;
+}
+
+/** Allowlist-validate restored settings so untrusted backup JSON cannot inject invalid fields. */
+export function sanitizeRestoredSettings(raw: unknown): Partial<AppSettings> {
+  return { ...sanitizeSettingsFields(raw), hasCompletedOnboarding: true };
 }
 
 export function resolveOnboardingState({
@@ -496,6 +536,7 @@ export function resolveOnboardingState({
 }) {
   let loadedRecords: Record[] = [];
   let loadedSettings: AppSettings = { ...DEFAULT_SETTINGS };
+  let hasValidSettings = false;
 
   if (rRaw) {
     try {
@@ -510,7 +551,8 @@ export function resolveOnboardingState({
     try {
       const parsed = JSON.parse(sRaw);
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        loadedSettings = { ...loadedSettings, ...parsed };
+        hasValidSettings = true;
+        loadedSettings = { ...loadedSettings, ...sanitizeSettingsFields(parsed) };
       }
     } catch {
       // ignore corrupted settings
@@ -525,7 +567,7 @@ export function resolveOnboardingState({
   } else if (oRaw === "false") {
     hasCompletedOnboarding = false;
   } else {
-    const isExistingUser = loadedRecords.length > 0 || sRaw !== null;
+    const isExistingUser = loadedRecords.length > 0 || hasValidSettings;
     if (isExistingUser) {
       hasCompletedOnboarding = true;
       shouldPersistFlag = true;
@@ -630,6 +672,51 @@ export function buildDueReminderSpec(
   };
 }
 
+export interface DueReminderSyncPlan {
+  toCancel: string[];
+  toSchedule: Array<{ spec: DueReminderSpec; key: string }>;
+  nextReminded: string[];
+}
+
+/** Compute which due_* notifications to cancel/schedule and prune stale same-day keys. */
+export function planDueReminderSync(
+  records: Record[],
+  currency: string,
+  scheduledIds: string[],
+  remindedKeys: string[],
+  now = new Date(),
+): DueReminderSyncPlan {
+  const remindedSet = new Set(remindedKeys);
+  const activeKeys = new Set(
+    records.filter((r) => !r.settled && r.due_date).map((r) => `${r.id}:${r.due_date}`),
+  );
+  const nextReminded = new Set<string>();
+  for (const k of remindedSet) {
+    if (activeKeys.has(k)) nextReminded.add(k);
+  }
+
+  const preservedSameDayIds = new Set<string>();
+  const toSchedule = records
+    .map((r) => {
+      const spec = buildDueReminderSpec(r, currency, now);
+      if (!spec) return null;
+      const key = `${r.id}:${r.due_date}`;
+      // Never cancel or re-schedule a +60s same-day reminder already active for this due date
+      if (spec.isAfter9amSameDay && remindedSet.has(key)) {
+        preservedSameDayIds.add(spec.identifier);
+        return null;
+      }
+      return { spec, key };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
+
+  const toCancel = scheduledIds.filter(
+    (id) => id.startsWith("due_") && !preservedSameDayIds.has(id),
+  );
+
+  return { toCancel, toSchedule, nextReminded: Array.from(nextReminded) };
+}
+
 export function completeOnboardingState(
   currentSettings: AppSettings,
   prefs?: { profileName?: string; currency?: string; theme?: "system" | "dark" | "light"; profilePhoto?: string },
@@ -660,6 +747,7 @@ export function hasConfiguredProfile(currentSettings: AppSettings, currentRecord
   if (name && name !== DEFAULT_SETTINGS.profileName) return true;
   const currency = (currentSettings.currency || "").trim();
   if (currency && currency !== DEFAULT_SETTINGS.currency) return true;
+  if (currentSettings.theme && currentSettings.theme !== DEFAULT_SETTINGS.theme) return true;
   return false;
 }
 

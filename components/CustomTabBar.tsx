@@ -45,6 +45,9 @@ function TabItem({
       key={tab.name}
       style={styles.tab}
       activeOpacity={1}
+      accessibilityRole="tab"
+      accessibilityState={{ selected: isActive }}
+      accessibilityLabel={tab.label}
       onPress={() => {
         tapFade();
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -105,10 +108,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 6,
-    paddingTop: 8,
+    paddingTop: 4,
   },
   tab: {
     flex: 1,
+    minHeight: 48,
     alignItems: "center",
     justifyContent: "center",
   },

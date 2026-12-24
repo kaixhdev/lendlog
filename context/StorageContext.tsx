@@ -14,7 +14,6 @@ import {
   markSettledInList,
   renamePersonInList,
   resolveOnboardingState,
-  round2,
   sanitizeRestoredRecords,
   sanitizeRestoredSettings,
   settleAllForInList,
@@ -23,8 +22,6 @@ import {
 } from "@/lib/ledger";
 import { syncDueReminders } from "@/lib/notifications";
 import type { AppSettings, FilterType, MonthlyData, PersonStats, Record, SortType, Summary } from "@/types";
-
-export { round2 };
 
 const RECORDS_KEY = "lendlog_records";
 const SETTINGS_KEY = "lendlog_settings";
@@ -54,7 +51,6 @@ interface StorageContextType {
   hasCompletedOnboarding: boolean;
   completeOnboarding: (prefs?: { profileName?: string; currency?: string; theme?: "system" | "dark" | "light"; profilePhoto?: string }) => Promise<void>;
   skipOnboarding: () => Promise<void>;
-  resetOnboarding: () => Promise<void>;
 }
 
 const StorageContext = createContext<StorageContextType | null>(null);
@@ -80,36 +76,40 @@ export function StorageProvider({ children }: { children: React.ReactNode }) {
     return next;
   }, []);
 
-  const loadData = useCallback(async () => {
-    try {
-      const [rRaw, sRaw, oRaw] = await Promise.all([
-        AsyncStorage.getItem(RECORDS_KEY),
-        AsyncStorage.getItem(SETTINGS_KEY),
-        AsyncStorage.getItem(ONBOARDING_KEY),
-      ]);
-      const resolved = resolveOnboardingState({ oRaw, rRaw, sRaw });
-      recordsRef.current = resolved.loadedRecords;
-      settingsRef.current = resolved.loadedSettings;
-      setRecords(resolved.loadedRecords);
-      setSettings(resolved.loadedSettings);
-      setHasCompletedOnboarding(resolved.hasCompletedOnboarding);
-      if (resolved.shouldPersistFlag) {
-        await AsyncStorage.setItem(ONBOARDING_KEY, "true");
-      }
-    } catch {
-      // fallback to defaults
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const loadData = useCallback(
+    () =>
+      enqueueWrite(async () => {
+        try {
+          const [rRaw, sRaw, oRaw] = await Promise.all([
+            AsyncStorage.getItem(RECORDS_KEY),
+            AsyncStorage.getItem(SETTINGS_KEY),
+            AsyncStorage.getItem(ONBOARDING_KEY),
+          ]);
+          const resolved = resolveOnboardingState({ oRaw, rRaw, sRaw });
+          recordsRef.current = resolved.loadedRecords;
+          settingsRef.current = resolved.loadedSettings;
+          setRecords(resolved.loadedRecords);
+          setSettings(resolved.loadedSettings);
+          setHasCompletedOnboarding(resolved.hasCompletedOnboarding);
+          if (resolved.shouldPersistFlag) {
+            await AsyncStorage.setItem(ONBOARDING_KEY, "true");
+          }
+        } catch {
+          // fallback to defaults
+        } finally {
+          setLoading(false);
+        }
+      }),
+    [enqueueWrite],
+  );
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
-  // Keep settings.theme in sync with ThemeContext only after both stores finished loading
+  // Keep settings.theme in sync with ThemeContext only after onboarding and initial load complete
   useEffect(() => {
-    if (!loading && themeLoaded && settingsRef.current.theme !== themePreference) {
+    if (!loading && themeLoaded && hasCompletedOnboarding && settingsRef.current.theme !== themePreference) {
       void enqueueWrite(async () => {
         const updated = { ...settingsRef.current, theme: themePreference };
         await AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(updated));
@@ -117,7 +117,7 @@ export function StorageProvider({ children }: { children: React.ReactNode }) {
         setSettings(updated);
       }).catch(() => {});
     }
-  }, [themePreference, themeLoaded, loading, enqueueWrite]);
+  }, [themePreference, themeLoaded, loading, hasCompletedOnboarding, enqueueWrite]);
 
   // Sync local due-date notification reminders whenever records or currency change
   useEffect(() => {
@@ -266,11 +266,6 @@ export function StorageProvider({ children }: { children: React.ReactNode }) {
     return job;
   }, [enqueueWrite, setThemePreference]);
 
-  const resetOnboarding = async () => {
-    await AsyncStorage.setItem(ONBOARDING_KEY, "false");
-    setHasCompletedOnboarding(false);
-  };
-
   const refresh = loadData;
 
   return (
@@ -282,7 +277,6 @@ export function StorageProvider({ children }: { children: React.ReactNode }) {
         hasCompletedOnboarding,
         completeOnboarding,
         skipOnboarding,
-        resetOnboarding,
         createRecord,
         updateRecord,
         deleteRecord,

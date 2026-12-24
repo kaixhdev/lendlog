@@ -7,9 +7,6 @@ import Svg, { Path, Rect } from "react-native-svg";
  * (outer white L, inner emerald L, and three stepped ledger bars).
  */
 export const LENDLOG_PATHS = {
-  // Open spine path for animated light-trail stroke draw
-  whiteLStroke: "M 28.8 18.5 L 28.8 72.5 Q 28.8 80 36.3 80 L 72.5 80",
-  greenLStroke: "M 47.5 18.5 L 47.5 57.5 Q 47.5 62.8 52.8 62.8 L 72.5 62.8",
   // Solid filled shapes matching screenshots/screen-logo.png 1:1
   whiteLFill:
     "M 23 18.5 C 23 15.2 25.5 13 28.8 13 C 32.1 13 34.5 15.2 34.5 18.5 L 34.5 70.5 C 34.5 72.8 36.2 74.2 38.5 74.2 L 72.5 74.2 C 75.8 74.2 78 76.6 78 80 C 78 83.4 75.8 86 72.5 86 L 34 86 C 27.5 86 23 81.5 23 75 Z",

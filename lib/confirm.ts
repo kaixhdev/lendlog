@@ -1,5 +1,13 @@
 import { Alert, Platform } from "react-native";
 
+function invokeConfirm(onConfirm: () => void | Promise<void>): void {
+  try {
+    Promise.resolve(onConfirm()).catch(() => {});
+  } catch {
+    // ignore synchronous errors from confirm callback
+  }
+}
+
 /** Cross-platform destructive-action confirmation dialog (Alert on native, window.confirm on web). */
 export function confirmAction(
   title: string,
@@ -9,7 +17,7 @@ export function confirmAction(
 ): void {
   if (Platform.OS === "web") {
     if (typeof window !== "undefined" && window.confirm(`${title}\n\n${message}`)) {
-      void onConfirm();
+      invokeConfirm(onConfirm);
     }
     return;
   }
@@ -18,9 +26,7 @@ export function confirmAction(
     {
       text: confirmLabel,
       style: "destructive",
-      onPress: () => {
-        void onConfirm();
-      },
+      onPress: () => invokeConfirm(onConfirm),
     },
   ]);
 }

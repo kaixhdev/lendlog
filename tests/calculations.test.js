@@ -16,6 +16,7 @@ const {
   renamePersonInList,
   calculateSummary,
   calculatePeopleStats,
+  isPersonSettled,
   calculateMonthlyData,
   recordsToCsv,
   sanitizeRestoredRecords,
@@ -35,6 +36,29 @@ describe("LendLog Core Calculation & Financial Integrity Tests", () => {
 
     const rec3 = createRecordObj("Bob", Infinity, "lent", "", "01/01/2026", "");
     assert.strictEqual(rec3.amount, 0);
+
+    const rec4 = createRecordObj("Bob", 0.004, "lent", "", "01/01/2026", "");
+    assert.strictEqual(rec4.amount, 0);
+  });
+
+  test("updateRecordInList rejects sub-cent amount, toggles explicit settled, and deletePayment ignores missing ID", () => {
+    const rec = { ...createRecordObj("Alice", 100, "lent", "", "01/01/2026", ""), id: "r1" };
+    const subCent = updateRecordInList([rec], "r1", { amount: 0.004 });
+    assert.strictEqual(subCent[0].amount, 100);
+
+    const settled = updateRecordInList([rec], "r1", { settled: true });
+    assert.strictEqual(settled[0].settled, true);
+    assert.strictEqual(settled[0].paid_amount, 100);
+
+    const unsettled = updateRecordInList(settled, "r1", { settled: false });
+    assert.strictEqual(unsettled[0].settled, false);
+    assert.strictEqual(unsettled[0].paid_amount, 0);
+    assert.strictEqual(unsettled[0].settled_date, "");
+
+    const withPay = addPaymentToList([rec], "r1", 25, "", "02/01/2026");
+    const unchanged = deletePaymentFromList(withPay, "r1", "missing-id");
+    assert.strictEqual(unchanged[0].paid_amount, 25);
+    assert.strictEqual(unchanged[0].payments.length, 1);
   });
 
   test("updateRecordInList preserves name on blank input and syncs settled state on amount change", () => {
@@ -138,19 +162,49 @@ describe("LendLog Core Calculation & Financial Integrity Tests", () => {
     const people = calculatePeopleStats(list);
     assert.strictEqual(people.length, 1);
     assert.strictEqual(people[0].netBalance, 600.22);
+    assert.strictEqual(isPersonSettled(people[0]), false);
+
+    // Offsetting unsettled balances (netBalance === 0) must NOT be treated as settled
+    const offsetList = [
+      { ...createRecordObj("Sam", 500, "lent", "", "01/01/2026", ""), id: "o1" },
+      { ...createRecordObj("Sam", 500, "borrowed", "", "01/01/2026", ""), id: "o2" },
+    ];
+    const offsetPeople = calculatePeopleStats(offsetList);
+    assert.strictEqual(offsetPeople[0].netBalance, 0);
+    assert.strictEqual(offsetPeople[0].totalLent, 500);
+    assert.strictEqual(offsetPeople[0].totalBorrowed, 500);
+    assert.strictEqual(isPersonSettled(offsetPeople[0]), false);
+
+    const settledOffset = calculatePeopleStats(settleAllForInList(offsetList, "Sam"));
+    assert.strictEqual(isPersonSettled(settledOffset[0]), true);
   });
 
   test("sanitizeRestoredRecords and sanitizeRestoredSettings reject corrupted/untrusted fields", () => {
     const sanitized = sanitizeRestoredRecords([
       null,
-      { id: "dup", name: "  ", amount: "Infinity", paid_amount: -10, payments: [{ amount: "bad" }] },
+      "primitive",
+      123,
+      ["array"],
+      {
+        id: "dup",
+        name: "  ",
+        amount: "Infinity",
+        paid_amount: -10,
+        payments: [null, "bad", { amount: "bad" }, { amount: 0 }, { amount: 0.004 }, { id: "  ", amount: 25 }],
+      },
       { id: "dup", name: "Bob", amount: 200 },
+      { id: "   ", name: "SubCent", amount: 0.004 },
     ]);
-    assert.strictEqual(sanitized.length, 2);
+    assert.strictEqual(sanitized.length, 3);
     assert.strictEqual(sanitized[0].name, "Unknown");
     assert.strictEqual(sanitized[0].amount, 0);
-    assert.strictEqual(sanitized[0].paid_amount, 0);
+    assert.strictEqual(sanitized[0].payments.length, 1);
+    assert.strictEqual(sanitized[0].payments[0].amount, 25);
+    assert.ok(sanitized[0].payments[0].id.trim().length > 0);
+    assert.strictEqual(sanitized[0].paid_amount, 25);
     assert.notStrictEqual(sanitized[0].id, sanitized[1].id, "Duplicate IDs must be deduplicated");
+    assert.ok(sanitized[2].id.trim().length > 0, "Whitespace ID must be replaced");
+    assert.strictEqual(sanitized[2].amount, 0, "Sub-cent amount must become 0");
 
     const safeSettings = sanitizeRestoredSettings({
       profileName: "  Kai  ",
@@ -174,6 +228,14 @@ describe("LendLog Core Calculation & Financial Integrity Tests", () => {
     assert.strictEqual(isValidDDMMYYYY("31/02/2026"), false);
     assert.strictEqual(isValidDDMMYYYY("28/02/2026"), true);
     assert.strictEqual(round2(1.005), 1.01);
+
+    const isoLocal = parseRecordDate("2026-12-09");
+    assert.ok(isoLocal);
+    assert.strictEqual(isoLocal.getFullYear(), 2026);
+    assert.strictEqual(isoLocal.getMonth(), 11);
+    assert.strictEqual(isoLocal.getDate(), 9);
+    assert.strictEqual(isoLocal.getHours(), 0);
+    assert.strictEqual(parseRecordDate("2026-02-31"), null);
   });
 
   test("isRecordOverdue and overdue filter flag unsettled past-due records only", () => {
@@ -209,6 +271,20 @@ describe("LendLog Core Calculation & Financial Integrity Tests", () => {
     assert.ok(lines[1].startsWith('"\' =cmd|""calc"""'));
     assert.ok(lines[1].includes('"Lunch, with ""Bob"""'));
     assert.strictEqual(recordsToCsv([], "$").slice(1).split("\n").length, 1);
+
+    const formulaPrefixes = ["+1", "-1", "@SUM", "\tcmd", "\rcmd"].map((n, idx) => ({
+      ...createRecordObj("User", 10, "lent", "", "01/01/2020", "02/01/2020"),
+      id: `f${idx}`,
+      name: n,
+      settled: idx === 0,
+    }));
+    const csv2 = recordsToCsv(formulaPrefixes, "$");
+    const rows2 = csv2.slice(1).split("\n").slice(1);
+    assert.ok(rows2[0].includes('"\'+1"') && rows2[0].includes('"Settled"'));
+    assert.ok(rows2[1].includes('"\'-1"') && rows2[1].includes('"Overdue"'));
+    assert.ok(rows2[2].includes('"\'@SUM"'));
+    assert.ok(rows2[3].includes('"\'\tcmd"'));
+    assert.ok(rows2[4].includes('"\'\rcmd"'));
   });
 
   test("formatAmount formats INR (L/K/en-IN) vs USD (M/K/en-US) and handles NaN/negatives", () => {
@@ -239,10 +315,14 @@ describe("LendLog Core Calculation & Financial Integrity Tests", () => {
     const now = new Date(2026, 11, 15);
     const r1 = { ...createRecordObj("Alice", 100, "lent", "dinner", "10/12/2026", ""), id: "1", created: "2026-12-10T00:00:00Z" };
     const r2 = { ...createRecordObj("Bob", 300, "borrowed", "rent", "15/11/2026", ""), id: "2", created: "2026-11-15T00:00:00Z" };
-    const months = calculateMonthlyData([r1, r2], now);
+    const oldRec = { ...createRecordObj("Old", 999, "lent", "", "01/01/2025", ""), id: "3" };
+    const futureRec = { ...createRecordObj("Future", 888, "lent", "", "01/01/2027", ""), id: "4" };
+    const badDateRec = { ...createRecordObj("Bad", 777, "lent", "", "31/02/2026", ""), id: "5" };
+    const months = calculateMonthlyData([r1, r2, oldRec, futureRec, badDateRec], now);
     assert.strictEqual(months.length, 6);
     assert.strictEqual(months[5].lent, 100);
     assert.strictEqual(months[4].borrowed, 300);
+    assert.strictEqual(months.reduce((s, m) => s + m.lent + m.borrowed, 0), 400);
 
     assert.strictEqual(filterAndSortRecords([r1, r2], "all", "rent", "newest", undefined, now).length, 1);
     const sorted = filterAndSortRecords([r1, r2], "all", "", "highest", undefined, now);

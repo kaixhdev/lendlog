@@ -36,7 +36,7 @@ export default function OnboardingScreen() {
   const c = useColors();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { settings, completeOnboarding, skipOnboarding, saveSettings } = useStorage();
+  const { settings, completeOnboarding, skipOnboarding } = useStorage();
   const { themePreference, setThemePreference } = useThemeContext();
   const { splashActive, registerHeaderTarget } = useLaunchSplash();
 
@@ -84,10 +84,7 @@ export default function OnboardingScreen() {
     setStep(prev => Math.max(1, prev - 1));
   };
 
-  const handleCurrencyContinue = async () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const chosen = effectiveCurrency.trim() || "₹";
-    await saveSettings({ currency: chosen });
+  const handleCurrencyContinue = () => {
     nextStep();
   };
 
@@ -286,10 +283,10 @@ export default function OnboardingScreen() {
                 onPress={nextStep}
                 accessibilityLabel="Get Started with setup"
               >
-                <Text style={[styles.primaryButtonText, { color: "#000", fontFamily: "Inter_700Bold" }]}>
+                <Text style={[styles.primaryButtonText, { color: c.primaryForeground, fontFamily: "Inter_700Bold" }]}>
                   Get Started
                 </Text>
-                <Feather name="arrow-right" size={20} color="#000" />
+                <Feather name="arrow-right" size={20} color={c.primaryForeground} />
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -359,10 +356,10 @@ export default function OnboardingScreen() {
                 style={[styles.primaryButton, { backgroundColor: c.primary }]}
                 onPress={nextStep}
               >
-                <Text style={[styles.primaryButtonText, { color: "#000", fontFamily: "Inter_700Bold" }]}>
+                <Text style={[styles.primaryButtonText, { color: c.primaryForeground, fontFamily: "Inter_700Bold" }]}>
                   Continue
                 </Text>
-                <Feather name="arrow-right" size={20} color="#000" />
+                <Feather name="arrow-right" size={20} color={c.primaryForeground} />
               </TouchableOpacity>
               <TouchableOpacity style={styles.textButton} onPress={nextStep}>
                 <Text style={[styles.textButtonText, { color: c.text3, fontFamily: "Inter_500Medium" }]}>
@@ -595,7 +592,7 @@ export default function OnboardingScreen() {
                     ]}
                   >
                     <View style={[styles.themeIconBox, { backgroundColor: isSelected ? c.primary : c.card2 }]}>
-                      <Feather name={item.icon as any} size={22} color={isSelected ? "#000" : c.text} />
+                      <Feather name={item.icon as any} size={22} color={isSelected ? c.primaryForeground : c.text} />
                     </View>
                     <View style={styles.themeMeta}>
                       <View style={styles.themeTitleRow}>
@@ -633,10 +630,10 @@ export default function OnboardingScreen() {
                 style={[styles.primaryButton, { backgroundColor: c.primary }]}
                 onPress={nextStep}
               >
-                <Text style={[styles.primaryButtonText, { color: "#000", fontFamily: "Inter_700Bold" }]}>
+                <Text style={[styles.primaryButtonText, { color: c.primaryForeground, fontFamily: "Inter_700Bold" }]}>
                   Continue
                 </Text>
-                <Feather name="arrow-right" size={20} color="#000" />
+                <Feather name="arrow-right" size={20} color={c.primaryForeground} />
               </TouchableOpacity>
             </View>
           </View>
@@ -706,10 +703,10 @@ export default function OnboardingScreen() {
                 style={[styles.primaryButton, { backgroundColor: c.primary }]}
                 onPress={nextStep}
               >
-                <Text style={[styles.primaryButtonText, { color: "#000", fontFamily: "Inter_700Bold" }]}>
+                <Text style={[styles.primaryButtonText, { color: c.primaryForeground, fontFamily: "Inter_700Bold" }]}>
                   Review & Finish
                 </Text>
-                <Feather name="arrow-right" size={20} color="#000" />
+                <Feather name="arrow-right" size={20} color={c.primaryForeground} />
               </TouchableOpacity>
             </View>
           </View>
@@ -797,10 +794,10 @@ export default function OnboardingScreen() {
                 disabled={isSubmitting}
                 accessibilityLabel="Start Using LendLog"
               >
-                <Text style={[styles.primaryButtonText, { color: "#000", fontFamily: "Inter_700Bold" }]}>
+                <Text style={[styles.primaryButtonText, { color: c.primaryForeground, fontFamily: "Inter_700Bold" }]}>
                   Start Using LendLog
                 </Text>
-                <Feather name="arrow-right" size={20} color="#000" />
+                <Feather name="arrow-right" size={20} color={c.primaryForeground} />
               </TouchableOpacity>
             </View>
           </View>

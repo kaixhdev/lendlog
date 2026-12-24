@@ -123,4 +123,34 @@ describe("LendLog Onboarding & Existing User Protection Tests", () => {
     assert.strictEqual(skippedTwice.appliedDefaults, false);
     assert.deepStrictEqual(skippedTwice.updatedSettings, skippedOnce.updatedSettings);
   });
+
+  test("resolveOnboardingState ignores corrupted/non-object sRaw and sanitizes settings fields", () => {
+    for (const bad of ["{bad", "null", "[]", "123", '"str"']) {
+      const res = resolveOnboardingState({ oRaw: null, rRaw: null, sRaw: bad });
+      assert.strictEqual(res.hasCompletedOnboarding, false, `Expected onboarding for sRaw=${bad}`);
+      assert.strictEqual(res.shouldPersistFlag, false);
+    }
+
+    const valid = resolveOnboardingState({
+      oRaw: null,
+      rRaw: null,
+      sRaw: JSON.stringify({ currency: "$", theme: "invalid", extraField: "drop" }),
+    });
+    assert.strictEqual(valid.hasCompletedOnboarding, true);
+    assert.strictEqual(valid.loadedSettings.currency, "$");
+    assert.strictEqual(valid.loadedSettings.theme, "dark");
+    assert.strictEqual("extraField" in valid.loadedSettings, false);
+  });
+
+  test("hasConfiguredProfile and skipOnboardingWithDefaults preserve non-default theme on Skip", () => {
+    for (const theme of ["light", "system"]) {
+      const settings = { currency: "Rs.", theme, profileName: "Friend" };
+      assert.strictEqual(hasConfiguredProfile(settings, []), true);
+      const skipped = skipOnboardingWithDefaults(settings, []);
+      assert.strictEqual(skipped.appliedDefaults, false);
+      assert.strictEqual(skipped.updatedSettings.theme, theme);
+      assert.strictEqual(skipped.updatedSettings.currency, "Rs.");
+      assert.strictEqual(skipped.updatedSettings.hasCompletedOnboarding, true);
+    }
+  });
 });

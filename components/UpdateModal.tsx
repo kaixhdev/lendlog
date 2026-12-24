@@ -1,7 +1,7 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import React from "react";
-import { Linking, Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useColors } from "@/hooks/useColors";
 import type { ReleaseInfo } from "@/lib/updateCheck";
 
@@ -47,11 +47,13 @@ export function UpdateModal({ visible, currentVersion, release, onDismiss }: Pro
             </Text>
           </View>
 
-          <Text style={[styles.desc, { color: c.text2, fontFamily: "Inter_400Regular" }]}>
-            {release.notes
-              ? release.notes
-              : "A new version of LendLog is available on GitHub Releases."}
-          </Text>
+          <ScrollView style={styles.descScroll} showsVerticalScrollIndicator={false}>
+            <Text style={[styles.desc, { color: c.text2, fontFamily: "Inter_400Regular" }]}>
+              {release.notes
+                ? release.notes
+                : "A new version of LendLog is available on GitHub Releases."}
+            </Text>
+          </ScrollView>
 
           <TouchableOpacity
             style={[styles.primaryBtn, { backgroundColor: c.primary }]}
@@ -59,8 +61,8 @@ export function UpdateModal({ visible, currentVersion, release, onDismiss }: Pro
             activeOpacity={0.85}
             accessibilityLabel="Open release page to update"
           >
-            <Feather name="external-link" size={18} color="#000" />
-            <Text style={[styles.primaryBtnText, { color: "#000", fontFamily: "Inter_700Bold" }]}>
+            <Feather name="external-link" size={18} color={c.primaryForeground} />
+            <Text style={[styles.primaryBtnText, { color: c.primaryForeground, fontFamily: "Inter_700Bold" }]}>
               Update Now
             </Text>
           </TouchableOpacity>
@@ -113,11 +115,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   versionText: { fontSize: 13 },
+  descScroll: {
+    maxHeight: 110,
+    width: "100%",
+  },
   desc: {
     fontSize: 14,
     lineHeight: 20,
     textAlign: "center",
-    maxHeight: 96,
   },
   primaryBtn: {
     width: "100%",

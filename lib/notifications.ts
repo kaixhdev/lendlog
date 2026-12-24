@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
-import { buildDueReminderSpec } from "@/lib/ledger";
+import { planDueReminderSync } from "@/lib/ledger";
 import type { Record } from "@/types";
 
 const SAME_DAY_REMINDED_KEY = "lendlog_same_day_reminded";
@@ -60,41 +60,39 @@ async function runSyncDueReminders(records: Record[], currency: string): Promise
   } catch {
     sameDayReminded = [];
   }
-  const remindedSet = new Set(sameDayReminded);
 
-  const specs = records
-    .map((r) => {
-      const spec = buildDueReminderSpec(r, currency);
-      if (!spec) return null;
-      const key = `${r.id}:${r.due_date}`;
-      // Never re-schedule the +60s fallback repeatedly on every edit the same day
-      if (spec.isAfter9amSameDay && remindedSet.has(key)) {
-        return null;
-      }
-      return { spec, key };
-    })
-    .filter((item): item is NonNullable<typeof item> => item !== null);
-
-  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
-  await Promise.all(
-    scheduled
-      .filter((n) => n.identifier.startsWith("due_"))
-      .map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier).catch(() => {})),
+  const scheduled = await Notifications.getAllScheduledNotificationsAsync().catch(() => []);
+  const plan = planDueReminderSync(
+    records,
+    currency,
+    scheduled.map((n) => n.identifier),
+    sameDayReminded,
   );
 
-  if (specs.length === 0) return;
+  await Promise.all(
+    plan.toCancel.map((id) => Notifications.cancelScheduledNotificationAsync(id).catch(() => {})),
+  );
 
-  const granted = await requestNotificationPermission();
-  if (!granted) return;
+  const nextReminded = new Set(plan.nextReminded);
+  if (plan.toSchedule.length === 0) {
+    await AsyncStorage.setItem(SAME_DAY_REMINDED_KEY, JSON.stringify(plan.nextReminded)).catch(() => {});
+    return;
+  }
 
-  const nextReminded = new Set<string>();
-  const activeKeys = new Set(records.filter((r) => !r.settled && r.due_date).map((r) => `${r.id}:${r.due_date}`));
-  for (const k of remindedSet) {
-    if (activeKeys.has(k)) nextReminded.add(k);
+  const perm = await Notifications.getPermissionsAsync().catch(() => ({ status: "undetermined" }));
+  if (perm.status !== "granted") {
+    await AsyncStorage.setItem(SAME_DAY_REMINDED_KEY, JSON.stringify(plan.nextReminded)).catch(() => {});
+    return;
+  }
+  if (Platform.OS === "android") {
+    await Notifications.setNotificationChannelAsync("due-reminders", {
+      name: "Due Date Reminders",
+      importance: Notifications.AndroidImportance.HIGH,
+    }).catch(() => {});
   }
 
   await Promise.all(
-    specs.map(async ({ spec, key }) => {
+    plan.toSchedule.map(async ({ spec, key }) => {
       await Notifications.scheduleNotificationAsync({
         identifier: spec.identifier,
         content: {

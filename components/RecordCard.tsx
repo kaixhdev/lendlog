@@ -18,6 +18,47 @@ interface Props {
 
 const fmt = (n: number, currency: string) => formatAmount(n, currency, false);
 
+function ActionBtn({
+  icon,
+  label,
+  color,
+  onPress,
+}: {
+  icon: React.ComponentProps<typeof Feather>["name"];
+  label: string;
+  color: string;
+  onPress: () => void;
+}) {
+  const pressAnim = useRef(new Animated.Value(1)).current;
+
+  const tapFade = () => {
+    try {
+      Animated.sequence([
+        Animated.timing(pressAnim, { toValue: 0.45, duration: 60, useNativeDriver: true }),
+        Animated.timing(pressAnim, { toValue: 1, duration: 120, useNativeDriver: true }),
+      ]).start();
+    } catch {}
+  };
+
+  return (
+    <TouchableOpacity
+      activeOpacity={1}
+      hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+      style={[styles.actionBtn, { backgroundColor: color + "15", borderColor: color + "30" }]}
+      onPress={() => {
+        tapFade();
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        onPress();
+      }}
+    >
+      <Animated.View style={[styles.actionBtnInner, { opacity: pressAnim }]}>
+        <Feather name={icon} size={13} color={color} />
+        <Text style={[styles.actionText, { color, fontFamily: "Inter_600SemiBold" }]}>{label}</Text>
+      </Animated.View>
+    </TouchableOpacity>
+  );
+}
+
 export function RecordCard({ record, currency, onSettle, onEdit, onPay, onDelete }: Props) {
   const c = useColors();
   const fadeAnim = useRef(new Animated.Value(0)).current;
@@ -31,39 +72,6 @@ export function RecordCard({ record, currency, onSettle, onEdit, onPay, onDelete
       Animated.timing(fadeAnim, { toValue: 1, duration: 180, useNativeDriver: true }).start();
     } catch {}
   }, []);
-
-  const ActionBtn = ({
-    icon, label, color, onPress,
-  }: { icon: string; label: string; color: string; onPress: () => void }) => {
-    const pressAnim = useRef(new Animated.Value(1)).current;
-
-    const tapFade = () => {
-      try {
-        Animated.sequence([
-          Animated.timing(pressAnim, { toValue: 0.45, duration: 60, useNativeDriver: true }),
-          Animated.timing(pressAnim, { toValue: 1, duration: 120, useNativeDriver: true }),
-        ]).start();
-      } catch {}
-    };
-
-    return (
-      <TouchableOpacity
-        activeOpacity={1}
-        hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-        style={[styles.actionBtn, { backgroundColor: color + "15", borderColor: color + "30" }]}
-        onPress={() => {
-          tapFade();
-          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-          onPress();
-        }}
-      >
-        <Animated.View style={[styles.actionBtnInner, { opacity: pressAnim }]}>
-          <Feather name={icon as any} size={13} color={color} />
-          <Text style={[styles.actionText, { color, fontFamily: "Inter_600SemiBold" }]}>{label}</Text>
-        </Animated.View>
-      </TouchableOpacity>
-    );
-  };
 
   return (
     <Animated.View style={{ opacity: fadeAnim }}>

@@ -312,7 +312,7 @@ export default function HomeScreen() {
         accessibilityRole="button"
         accessibilityLabel="Add lending or borrowing record"
       >
-        <Feather name="plus" size={26} color="#000" />
+        <Feather name="plus" size={26} color={c.primaryForeground} />
       </TouchableOpacity>
 
       {/* FAB Menu Modal */}
@@ -320,8 +320,8 @@ export default function HomeScreen() {
         <Pressable style={styles.fabOverlay} onPress={() => setShowFabMenu(false)}>
           <View style={[styles.fabMenu, { backgroundColor: c.card, borderColor: c.border, bottom: Platform.OS === "web" ? 160 : insets.bottom + 140 }]}>
             <TouchableOpacity style={[styles.fabMenuBtn, { backgroundColor: c.primary }]} onPress={() => openAdd("lent")}>
-              <Feather name="arrow-up-right" size={18} color="#000" />
-              <Text style={[styles.fabMenuText, { color: "#000", fontFamily: "Inter_700Bold" }]}>I Lent Money</Text>
+              <Feather name="arrow-up-right" size={18} color={c.primaryForeground} />
+              <Text style={[styles.fabMenuText, { color: c.primaryForeground, fontFamily: "Inter_700Bold" }]}>I Lent Money</Text>
             </TouchableOpacity>
             <TouchableOpacity style={[styles.fabMenuBtn, { backgroundColor: c.danger }]} onPress={() => openAdd("borrowed")}>
               <Feather name="arrow-down-left" size={18} color="#fff" />

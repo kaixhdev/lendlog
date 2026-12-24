@@ -1,6 +1,6 @@
 const { test, describe } = require("node:test");
 const assert = require("node:assert/strict");
-const { createRecordObj, buildDueReminderSpec } = require("../lib/ledger.ts");
+const { createRecordObj, buildDueReminderSpec, planDueReminderSync } = require("../lib/ledger.ts");
 
 describe("LendLog Due Date Reminder Tests", () => {
   test("buildDueReminderSpec schedules 9 AM reminder for future due date", () => {
@@ -15,6 +15,14 @@ describe("LendLog Due Date Reminder Tests", () => {
     assert.strictEqual(spec.triggerDate.getMonth(), 11);
     assert.strictEqual(spec.triggerDate.getDate(), 12);
     assert.strictEqual(spec.triggerDate.getHours(), 9);
+  });
+
+  test("buildDueReminderSpec handles YYYY-MM-DD due date in local time", () => {
+    const now = new Date(2026, 11, 9, 10, 0, 0); // local 2026-12-09 10:00
+    const rec = { ...createRecordObj("Alice", 200, "lent", "", "09/12/2026", "2026-12-09"), id: "iso1" };
+    const spec = buildDueReminderSpec(rec, "$", now);
+    assert.ok(spec);
+    assert.strictEqual(spec.isAfter9amSameDay, true);
   });
 
   test("buildDueReminderSpec returns null for settled, missing, or past due dates", () => {
@@ -48,5 +56,34 @@ describe("LendLog Due Date Reminder Tests", () => {
     assert.ok(after9);
     assert.strictEqual(after9.isAfter9amSameDay, true);
     assert.ok(after9.triggerDate.getTime() > afternoon.getTime());
+  });
+
+  test("planDueReminderSync preserves pending same-day reminder, cancels changed/deleted, and prunes stale keys even when empty", () => {
+    const afternoon = new Date(2026, 11, 9, 14, 0, 0);
+    const sameDayRec = { ...createRecordObj("Maya", 250, "borrowed", "", "09/12/2026", "09/12/2026"), id: "r6" };
+    const plan = planDueReminderSync(
+      [sameDayRec],
+      "$",
+      ["due_r6", "due_deleted", "other_notif"],
+      ["r6:09/12/2026", "stale:01/12/2026"],
+      afternoon,
+    );
+    assert.deepStrictEqual(plan.toCancel, ["due_deleted"]);
+    assert.strictEqual(plan.toSchedule.length, 0);
+    assert.deepStrictEqual(plan.nextReminded, ["r6:09/12/2026"]);
+
+    // Changing due_date cancels old reminder and schedules new one
+    const movedRec = { ...sameDayRec, due_date: "10/12/2026" };
+    const movedPlan = planDueReminderSync([movedRec], "$", ["due_r6"], ["r6:09/12/2026"], afternoon);
+    assert.deepStrictEqual(movedPlan.toCancel, ["due_r6"]);
+    assert.strictEqual(movedPlan.toSchedule.length, 1);
+    assert.deepStrictEqual(movedPlan.nextReminded, []);
+
+    // Settling all records leaves toSchedule empty while still pruning stale reminded keys
+    const settledRec = { ...sameDayRec, settled: true };
+    const emptyPlan = planDueReminderSync([settledRec], "$", ["due_r6"], ["r6:09/12/2026"], afternoon);
+    assert.deepStrictEqual(emptyPlan.toCancel, ["due_r6"]);
+    assert.strictEqual(emptyPlan.toSchedule.length, 0);
+    assert.deepStrictEqual(emptyPlan.nextReminded, []);
   });
 });

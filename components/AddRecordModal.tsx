@@ -2,13 +2,13 @@ import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import React, { useEffect, useRef, useState } from "react";
 import {
-  Alert, Animated, KeyboardAvoidingView, Modal, Platform, Pressable,
+  Animated, KeyboardAvoidingView, Modal, Platform, Pressable,
   ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
 import { useStorage } from "@/context/StorageContext";
-import { confirmAction } from "@/lib/confirm";
+import { confirmAction, showNotice } from "@/lib/confirm";
 import { formatAmount } from "@/lib/format";
 import { getPaymentsSum, isValidDDMMYYYY, parseRecordDate, round2, todayStr } from "@/lib/ledger";
 import type { Record } from "@/types";
@@ -33,6 +33,7 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
   const { createRecord, updateRecord, addPayment, deletePayment, getPeople, settings, records } = useStorage();
   const scrollRef = useRef<ScrollView>(null);
   const saveBtnScale = useRef(new Animated.Value(1)).current;
+  const savingRef = useRef(false);
 
   const [name, setName] = useState("");
   const [amount, setAmount] = useState("");
@@ -54,6 +55,7 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
 
   useEffect(() => {
     if (visible) {
+      savingRef.current = false;
       if (editRecord) {
         setName(editRecord.name);
         setAmount(String(editRecord.amount));
@@ -81,69 +83,84 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
   }, [visible, editRecord, initialType, openPayment]);
 
   const handleSave = async () => {
-    if (!name.trim()) { Alert.alert("Name required", "Please enter the person's name."); return; }
-    const amt = Number(amount.trim());
+    if (savingRef.current) return;
+    if (!name.trim()) { showNotice("Name required", "Please enter the person's name."); return; }
+    const amt = round2(Number(amount.trim()));
     if (!amount.trim() || !Number.isFinite(amt) || amt <= 0) {
-      Alert.alert("Valid amount required", "Please enter a positive finite amount.");
+      showNotice("Valid amount required", "Please enter a positive finite amount.");
       return;
     }
     const cleanDate = date.trim();
     const cleanDueDate = dueDate.trim();
     if (cleanDate && !isValidDDMMYYYY(cleanDate)) {
-      Alert.alert("Invalid date", "Please enter date as DD/MM/YYYY (e.g. 25/12/2026).");
+      showNotice("Invalid date", "Please enter date as DD/MM/YYYY (e.g. 25/12/2026).");
       return;
     }
     if (cleanDueDate && !isValidDDMMYYYY(cleanDueDate)) {
-      Alert.alert("Invalid due date", "Please enter due date as DD/MM/YYYY.");
+      showNotice("Invalid due date", "Please enter due date as DD/MM/YYYY.");
       return;
     }
     const paymentsSum = activeRecord ? getPaymentsSum(activeRecord) : 0;
     if (isEdit && activeRecord && amt < paymentsSum) {
-      Alert.alert(
+      showNotice(
         "Amount too low",
         `This record already has ${formatAmount(paymentsSum, currency, false)} in recorded payments. The total amount cannot be less than payments already recorded.`
       );
       return;
     }
 
-    Animated.sequence([
-      Animated.timing(saveBtnScale, { toValue: 0.95, duration: 60, useNativeDriver: true }),
-      Animated.timing(saveBtnScale, { toValue: 1, duration: 100, useNativeDriver: true }),
-    ]).start();
+    savingRef.current = true;
+    try {
+      Animated.sequence([
+        Animated.timing(saveBtnScale, { toValue: 0.95, duration: 60, useNativeDriver: true }),
+        Animated.timing(saveBtnScale, { toValue: 1, duration: 100, useNativeDriver: true }),
+      ]).start();
 
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    if (isEdit && activeRecord) {
-      await updateRecord(activeRecord.id, {
-        name: name.trim(),
-        amount: amt,
-        type,
-        note,
-        date: cleanDate || todayStr(),
-        due_date: cleanDueDate,
-      });
-    } else {
-      await createRecord(name.trim(), amt, type, note, cleanDate, cleanDueDate);
+      if (isEdit && activeRecord) {
+        await updateRecord(activeRecord.id, {
+          name: name.trim(),
+          amount: amt,
+          type,
+          note,
+          date: cleanDate || todayStr(),
+          due_date: cleanDueDate,
+        });
+      } else {
+        await createRecord(name.trim(), amt, type, note, cleanDate, cleanDueDate);
+      }
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      onClose();
+    } catch {
+      showNotice("Save failed", "Could not save record. Please try again.");
+    } finally {
+      savingRef.current = false;
     }
-    onClose();
   };
 
   const handleAddPayment = async () => {
-    if (!activeRecord) return;
+    if (!activeRecord || savingRef.current) return;
     const amt = round2(Number(payAmount.trim()));
     const remaining = round2(Math.max(0, activeRecord.amount - activeRecord.paid_amount));
-    if (!payAmount.trim() || !Number.isFinite(amt) || amt <= 0) { Alert.alert("Enter valid amount"); return; }
-    if (amt > remaining) { Alert.alert("Amount exceeds remaining balance"); return; }
+    if (!payAmount.trim() || !Number.isFinite(amt) || amt <= 0) { showNotice("Enter valid amount"); return; }
+    if (amt > remaining) { showNotice("Amount exceeds remaining balance"); return; }
     const cleanPayDate = payDate.trim();
     if (cleanPayDate && !isValidDDMMYYYY(cleanPayDate)) {
-      Alert.alert("Invalid date", "Please enter payment date as DD/MM/YYYY.");
+      showNotice("Invalid date", "Please enter payment date as DD/MM/YYYY.");
       return;
     }
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    await addPayment(activeRecord.id, amt, payNote, cleanPayDate);
-    setShowPaymentForm(false);
-    setPayAmount("");
-    setPayNote("");
-    setPayDate("");
+    savingRef.current = true;
+    try {
+      await addPayment(activeRecord.id, amt, payNote, cleanPayDate);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setShowPaymentForm(false);
+      setPayAmount("");
+      setPayNote("");
+      setPayDate("");
+    } catch {
+      showNotice("Payment failed", "Could not record payment. Please try again.");
+    } finally {
+      savingRef.current = false;
+    }
   };
 
   const handleQuickAddAmount = (addVal: number) => {
@@ -179,8 +196,8 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
                 style={[styles.typeBtn, type === "lent" && { backgroundColor: c.primary }]}
                 onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setType("lent"); }}
               >
-                <Feather name="arrow-up-right" size={16} color={type === "lent" ? "#000" : c.text2} />
-                <Text style={[styles.typeBtnText, { color: type === "lent" ? "#000" : c.text2, fontFamily: "Inter_700Bold" }]}>
+                <Feather name="arrow-up-right" size={16} color={type === "lent" ? c.primaryForeground : c.text2} />
+                <Text style={[styles.typeBtnText, { color: type === "lent" ? c.primaryForeground : c.text2, fontFamily: "Inter_700Bold" }]}>
                   I Lent
                 </Text>
               </Pressable>
@@ -263,7 +280,7 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
                 placeholderTextColor={c.text3}
                 value={date}
                 onChangeText={setDate}
-                keyboardType="numeric"
+                keyboardType={Platform.OS === "ios" ? "numbers-and-punctuation" : "default"}
                 style={[styles.input, { flex: 1, backgroundColor: c.card2, borderColor: c.border, color: c.text, fontFamily: "Inter_400Regular" }]}
               />
               <TouchableOpacity
@@ -316,7 +333,7 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
                 placeholderTextColor={c.text3}
                 value={dueDate}
                 onChangeText={setDueDate}
-                keyboardType="numeric"
+                keyboardType={Platform.OS === "ios" ? "numbers-and-punctuation" : "default"}
                 style={[styles.input, { flex: 1, backgroundColor: c.card2, borderColor: c.border, color: c.text, fontFamily: "Inter_400Regular" }]}
               />
               <TouchableOpacity
@@ -404,8 +421,12 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
                           `Remove ${formatAmount(p.amount, currency, false)} payment from ${p.date}?`,
                           "Delete",
                           async () => {
-                            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-                            await deletePayment(activeRecord.id, p.id);
+                            try {
+                              await deletePayment(activeRecord.id, p.id);
+                              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+                            } catch {
+                              showNotice("Delete failed", "Could not delete payment. Please try again.");
+                            }
                           },
                         )
                       }
@@ -455,7 +476,7 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
                         placeholderTextColor={c.text3}
                         value={payDate}
                         onChangeText={setPayDate}
-                        keyboardType="numeric"
+                        keyboardType={Platform.OS === "ios" ? "numbers-and-punctuation" : "default"}
                         style={[styles.input, { backgroundColor: c.card2, borderColor: c.border, color: c.text, fontFamily: "Inter_400Regular" }]}
                       />
                       <View style={styles.payFormBtns}>
@@ -463,7 +484,7 @@ export function AddRecordModal({ visible, onClose, initialType = "lent", editRec
                           <Text style={[styles.ghostBtnText, { color: c.text2, fontFamily: "Inter_500Medium" }]}>Cancel</Text>
                         </TouchableOpacity>
                         <TouchableOpacity style={[styles.primaryBtn, { backgroundColor: c.primary }]} onPress={handleAddPayment}>
-                          <Text style={[styles.primaryBtnText, { color: "#000", fontFamily: "Inter_700Bold" }]}>Add Payment</Text>
+                          <Text style={[styles.primaryBtnText, { color: c.primaryForeground, fontFamily: "Inter_700Bold" }]}>Add Payment</Text>
                         </TouchableOpacity>
                       </View>
                     </View>

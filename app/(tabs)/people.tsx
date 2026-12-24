@@ -8,6 +8,7 @@ import { PersonCard } from "@/components/PersonCard";
 import { PersonModal } from "@/components/PersonModal";
 import { useStorage } from "@/context/StorageContext";
 import { useColors } from "@/hooks/useColors";
+import { isPersonSettled } from "@/lib/ledger";
 import type { PersonStats, Record } from "@/types";
 
 type PeopleFilter = "all" | "owes_you" | "you_owe" | "settled";
@@ -42,7 +43,7 @@ export default function PeopleScreen() {
       if (q && !p.name.toLowerCase().includes(q)) return false;
       if (filter === "owes_you") return p.netBalance > 0;
       if (filter === "you_owe") return p.netBalance < 0;
-      if (filter === "settled") return p.netBalance === 0;
+      if (filter === "settled") return isPersonSettled(p);
       return true;
     });
   }, [allPeople, search, filter]);
@@ -97,6 +98,10 @@ export default function PeopleScreen() {
           contentContainerStyle={styles.chips}
           renderItem={({ item }) => (
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityState={{ selected: filter === item.value }}
+              accessibilityLabel={`Filter by ${item.label}`}
+              hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                 setFilter(item.value);
@@ -175,7 +180,7 @@ const styles = StyleSheet.create({
   searchBar: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, height: 44, borderRadius: 12, borderWidth: 1 },
   searchInput: { flex: 1, fontSize: 14, height: 44 },
   chips: { gap: 8 },
-  chip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20, borderWidth: 1 },
+  chip: { paddingHorizontal: 14, paddingVertical: 7, minHeight: 34, justifyContent: "center", borderRadius: 20, borderWidth: 1 },
   chipText: { fontSize: 13 },
   list: { padding: 16 },
   empty: { alignItems: "center", paddingTop: 80, gap: 8 },
