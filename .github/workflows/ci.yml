@@ -56,6 +56,9 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
 
       - name: Install dependencies
         run: npm ci
@@ -84,11 +87,30 @@ jobs:
             echo "LENDLOG_KEY_PASSWORD=$RAND_PASS" >> "$GITHUB_ENV"
           fi
 
+      - name: Configure Maven Central mirror
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/maven-mirror.gradle << 'EOF'
+          gradle.beforeSettings { settings ->
+            settings.pluginManagement.repositories {
+              maven { url = 'https://maven-central.storage-download.googleapis.com/maven2' }
+            }
+          }
+          gradle.beforeProject { proj ->
+            proj.buildscript.repositories {
+              maven { url = 'https://maven-central.storage-download.googleapis.com/maven2' }
+            }
+            proj.repositories {
+              maven { url = 'https://maven-central.storage-download.googleapis.com/maven2' }
+            }
+          }
+          EOF
+
       - name: Build release APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          ./gradlew assembleRelease --no-daemon || (sleep 15 && ./gradlew assembleRelease --no-daemon)
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
