@@ -17,24 +17,26 @@ import { useLaunchSplash } from "@/context/LaunchSplashContext";
 import { EXISTING_LENDLOG_LOGO } from "@/lib/branding";
 
 const LAUNCH_ANIMATION = require("../assets/images/launch-animation.webp");
-const ANIMATION_PLAY_MS = 2250;
-const HANDOFF_DURATION_MS = 560;
-const REDUCE_MOTION_DURATION_MS = 200;
-const ASSET_FALLBACK_MS = 400;
-const HARD_TIMEOUT_MS = 4200;
+const ANIMATION_PLAY_MS = 2050;
+const HANDOFF_DURATION_MS = 520;
+const FADE_DURATION_MS = 280;
+const REDUCE_MOTION_DURATION_MS = 180;
+const ASSET_FALLBACK_MS = 150;
+const HARD_TIMEOUT_MS = 3500;
 const CARD_SIZE = 240;
 
 interface AnimatedLaunchSplashProps {
+  fontsReady?: boolean;
   onReady: () => void;
   onFinish: () => void;
 }
 
 /**
  * Full-screen obsidian launch overlay that plays the cropped animated LendLog
- * emblem once, then smoothly moves and scales the brand into the top-left
- * onboarding/home header in one continuous transition.
+ * emblem once, then either glides/scales into Onboarding's top-left brand header
+ * or dissolves smoothly into the already-configured Home screen.
  */
-export function AnimatedLaunchSplash({ onReady, onFinish }: AnimatedLaunchSplashProps) {
+export function AnimatedLaunchSplash({ fontsReady = true, onReady, onFinish }: AnimatedLaunchSplashProps) {
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
   const { headerTarget } = useLaunchSplash();
@@ -45,11 +47,13 @@ export function AnimatedLaunchSplash({ onReady, onFinish }: AnimatedLaunchSplash
 
   const [lockupSize, setLockupSize] = useState({ width: 120, height: 32 });
   const [flightDelta, setFlightDelta] = useState<{ dx: number; dy: number } | null>(null);
+  const [useHeaderHandoff, setUseHeaderHandoff] = useState<boolean>(false);
 
   const mountedRef = useRef(true);
   const readyRef = useRef(false);
   const startedRef = useRef(false);
   const exitingRef = useRef(false);
+  const finishedRef = useRef(false);
   const reduceMotionRef = useRef(false);
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
@@ -69,6 +73,12 @@ export function AnimatedLaunchSplash({ onReady, onFinish }: AnimatedLaunchSplash
     timersRef.current.push(id);
     return id;
   }, []);
+
+  const safeFinish = useCallback(() => {
+    if (finishedRef.current || !mountedRef.current) return;
+    finishedRef.current = true;
+    onFinish();
+  }, [onFinish]);
 
   const computeFlightDelta = useCallback(() => {
     const { w, h } = winSizeRef.current;
@@ -93,25 +103,33 @@ export function AnimatedLaunchSplash({ onReady, onFinish }: AnimatedLaunchSplash
   const triggerHandoff = useCallback(() => {
     if (exitingRef.current || !mountedRef.current) return;
     exitingRef.current = true;
-    const delta = computeFlightDelta();
-    setFlightDelta(delta);
+
+    const target = headerTargetRef.current;
+    const canGlideToHeader = Boolean(target && target.hasLogo !== false) && !reduceMotionRef.current;
+    setUseHeaderHandoff(canGlideToHeader);
+    if (canGlideToHeader) {
+      setFlightDelta(computeFlightDelta());
+    }
 
     const useNative = Platform.OS !== "web";
-    const duration = reduceMotionRef.current ? REDUCE_MOTION_DURATION_MS : HANDOFF_DURATION_MS;
+    const duration = reduceMotionRef.current
+      ? REDUCE_MOTION_DURATION_MS
+      : canGlideToHeader
+        ? HANDOFF_DURATION_MS
+        : FADE_DURATION_MS;
+
     Animated.timing(handoff, {
       toValue: 1,
       duration,
-      easing: Easing.bezier(0.22, 1, 0.36, 1),
+      easing: canGlideToHeader ? Easing.bezier(0.22, 1, 0.36, 1) : Easing.out(Easing.cubic),
       useNativeDriver: useNative,
-    }).start(() => {
-      if (mountedRef.current) onFinish();
-    });
-  }, [computeFlightDelta, handoff, onFinish]);
+    }).start(safeFinish);
+  }, [computeFlightDelta, handoff, safeFinish]);
 
   const startPlaybackWindow = useCallback(() => {
     if (startedRef.current) return;
     startedRef.current = true;
-    const waitMs = reduceMotionRef.current ? 120 : ANIMATION_PLAY_MS;
+    const waitMs = reduceMotionRef.current ? 100 : ANIMATION_PLAY_MS;
     scheduleTimer(triggerHandoff, waitMs);
   }, [scheduleTimer, triggerHandoff]);
 
@@ -138,7 +156,7 @@ export function AnimatedLaunchSplash({ onReady, onFinish }: AnimatedLaunchSplash
         if (!mountedRef.current) return;
         reduceMotionRef.current = enabled;
         if (enabled && startedRef.current && !exitingRef.current) {
-          scheduleTimer(triggerHandoff, 120);
+          scheduleTimer(triggerHandoff, 100);
         }
       })
       .catch(() => {});
@@ -155,48 +173,41 @@ export function AnimatedLaunchSplash({ onReady, onFinish }: AnimatedLaunchSplash
 
   const delta = flightDelta ?? computeFlightDelta();
 
-  const backdropOpacity = handoff.interpolate({
-    inputRange: [0, 0.72, 1],
-    outputRange: [1, 0, 0],
-  });
+  // Keep backdrop opaque longer during header glide so onboarding content reveals behind landing
+  const backdropOpacity = useHeaderHandoff
+    ? handoff.interpolate({
+        inputRange: [0, 0.22, 0.86, 1],
+        outputRange: [1, 1, 0, 0],
+      })
+    : handoff.interpolate({
+        inputRange: [0, 1],
+        outputRange: [1, 0],
+      });
 
-  const translateX = handoff.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, delta.dx],
-  });
+  const translateX = useHeaderHandoff
+    ? handoff.interpolate({ inputRange: [0, 1], outputRange: [0, delta.dx] })
+    : 0;
 
-  const translateY = handoff.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, delta.dy],
-  });
+  const translateY = useHeaderHandoff
+    ? handoff.interpolate({ inputRange: [0, 1], outputRange: [0, delta.dy] })
+    : 0;
 
-  const cardScale = handoff.interpolate({
-    inputRange: [0, 0.45, 1],
-    outputRange: [1, 0.4, 0.16],
-  });
+  const cardScale = useHeaderHandoff
+    ? handoff.interpolate({ inputRange: [0, 0.45, 1], outputRange: [1, 0.4, 0.16] })
+    : handoff.interpolate({ inputRange: [0, 1], outputRange: [1, 1.04] });
 
-  const cardOpacity = handoff.interpolate({
-    inputRange: [0, 0.08, 0.36, 1],
-    outputRange: [1, 1, 0, 0],
-  });
+  const cardOpacity = useHeaderHandoff
+    ? handoff.interpolate({ inputRange: [0, 0.08, 0.36, 1], outputRange: [1, 1, 0, 0] })
+    : handoff.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
 
   const lockupScale = handoff.interpolate({
     inputRange: [0, 1],
     outputRange: [1.45, 1],
   });
 
-  const lockupOpacity = handoff.interpolate({
-    inputRange: [0, 0.08, 0.34, 1],
-    outputRange: [0, 0.25, 1, 1],
-  });
-
-  const showTargetLogo = headerTarget ? headerTarget.hasLogo !== false : true;
-  const brandIconOpacity = showTargetLogo
-    ? 1
-    : handoff.interpolate({
-        inputRange: [0, 0.55, 0.92, 1],
-        outputRange: [1, 1, 0, 0],
-      });
+  const lockupOpacity = useHeaderHandoff
+    ? handoff.interpolate({ inputRange: [0, 0.08, 0.34, 1], outputRange: [0, 0.25, 1, 1] })
+    : 0;
 
   return (
     <View
@@ -250,10 +261,13 @@ export function AnimatedLaunchSplash({ onReady, onFinish }: AnimatedLaunchSplash
           },
         ]}
       >
-        <Animated.View style={{ opacity: brandIconOpacity }}>
-          <Image source={EXISTING_LENDLOG_LOGO} style={styles.brandIcon} contentFit="cover" />
-        </Animated.View>
-        <Text style={[styles.brandText, { fontFamily: "Inter_700Bold" }]}>
+        <Image source={EXISTING_LENDLOG_LOGO} style={styles.brandIcon} contentFit="cover" />
+        <Text
+          style={[
+            styles.brandText,
+            fontsReady ? { fontFamily: "Inter_700Bold" } : { fontWeight: "700" },
+          ]}
+        >
           Lend<Text style={styles.brandAccent}>Log</Text>
         </Text>
       </Animated.View>

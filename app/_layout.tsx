@@ -19,7 +19,8 @@ import { LaunchSplashProvider, useLaunchSplash } from "@/context/LaunchSplashCon
 import { StorageProvider } from "@/context/StorageContext";
 import { ThemeProvider } from "@/context/ThemeContext";
 
-SplashScreen.preventAutoHideAsync();
+SplashScreen.preventAutoHideAsync().catch(() => {});
+SplashScreen.setOptions({ duration: 0, fade: false });
 
 // Suppress fontfaceobserver timeout errors on web — fonts fall back to system fonts gracefully
 if (Platform.OS === "web" && typeof window !== "undefined") {
@@ -42,7 +43,7 @@ function RootLayoutNav() {
   );
 }
 
-function RootLayoutShell() {
+function RootLayoutShell({ fontsReady }: { fontsReady: boolean }) {
   const { setSplashActive } = useLaunchSplash();
   const [splashReady, setSplashReady] = useState(false);
   const [splashDone, setSplashDone] = useState(false);
@@ -58,17 +59,20 @@ function RootLayoutShell() {
       SplashScreen.hideAsync().catch(() => {});
       return;
     }
-    const fallback = setTimeout(() => setSplashReady(true), 400);
+    const fallback = setTimeout(() => setSplashReady(true), 150);
     return () => clearTimeout(fallback);
   }, [splashReady]);
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <KeyboardProvider>
-        <RootLayoutNav />
-      </KeyboardProvider>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: "#0A0A0A" }}>
+      {fontsReady && (
+        <KeyboardProvider>
+          <RootLayoutNav />
+        </KeyboardProvider>
+      )}
       {!splashDone && (
         <AnimatedLaunchSplash
+          fontsReady={fontsReady}
           onReady={handleSplashReady}
           onFinish={handleSplashFinish}
         />
@@ -85,7 +89,7 @@ export default function RootLayout() {
     Inter_700Bold,
   });
 
-  if (!fontsLoaded && !fontError) return null;
+  const fontsReady = Boolean(fontsLoaded || fontError);
 
   return (
     <SafeAreaProvider>
@@ -93,7 +97,7 @@ export default function RootLayout() {
         <ThemeProvider>
           <StorageProvider>
             <LaunchSplashProvider>
-              <RootLayoutShell />
+              <RootLayoutShell fontsReady={fontsReady} />
             </LaunchSplashProvider>
           </StorageProvider>
         </ThemeProvider>

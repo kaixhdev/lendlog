@@ -3,7 +3,7 @@ import Constants from "expo-constants";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
-import React, { useCallback, useRef, useState } from "react";
+import React, { useState } from "react";
 import {
   Modal, Platform, Pressable, RefreshControl, ScrollView,
   StyleSheet, Text, TouchableOpacity, View,
@@ -14,7 +14,6 @@ import { FadeInView } from "@/components/FadeInView";
 import { RecordCard } from "@/components/RecordCard";
 import { StatCard } from "@/components/StatCard";
 import { UpdateModal } from "@/components/UpdateModal";
-import { useLaunchSplash } from "@/context/LaunchSplashContext";
 import { useStorage } from "@/context/StorageContext";
 import { useColors } from "@/hooks/useColors";
 import { resolveProfilePhotoSource } from "@/lib/branding";
@@ -88,19 +87,6 @@ export default function HomeScreen() {
   const currency = settings.currency;
   const profileImgSource = resolveProfilePhotoSource(settings.profilePhoto);
   const recentRecords = getFilteredRecords("all", "", "newest").slice(0, 5);
-  const { splashActive, registerHeaderTarget } = useLaunchSplash();
-  const brandRef = useRef<View>(null);
-
-  const reportBrandTarget = useCallback(() => {
-    if (loading || !hasCompletedOnboarding) return;
-    requestAnimationFrame(() => {
-      brandRef.current?.measureInWindow((x, y, width, height) => {
-        if (width > 0 && height > 0) {
-          registerHeaderTarget({ x, y, width, height, hasLogo: false });
-        }
-      });
-    });
-  }, [loading, hasCompletedOnboarding, registerHeaderTarget]);
 
   const topPad = Platform.OS === "web" ? 67 : insets.top;
 
@@ -147,14 +133,7 @@ export default function HomeScreen() {
       >
         {/* Top bar */}
         <View style={styles.topBar}>
-          <View
-            ref={brandRef}
-            collapsable={false}
-            onLayout={reportBrandTarget}
-            style={{ opacity: splashActive ? 0 : 1 }}
-          >
-            <Text style={[styles.appTitle, { color: c.text, fontFamily: "Inter_700Bold" }]}>LendLog</Text>
-          </View>
+          <Text style={[styles.appTitle, { color: c.text, fontFamily: "Inter_700Bold" }]}>LendLog</Text>
           <TouchableOpacity
             onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); router.push("/profile"); }}
             style={[styles.profileBtn, { backgroundColor: c.card, borderColor: c.border }]}
