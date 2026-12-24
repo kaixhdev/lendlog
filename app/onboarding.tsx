@@ -1,7 +1,8 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
+import { Image } from "expo-image";
 import { useRouter } from "expo-router";
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -14,9 +15,11 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useLaunchSplash } from "@/context/LaunchSplashContext";
 import { useStorage } from "@/context/StorageContext";
 import { ThemePreference, useThemeContext } from "@/context/ThemeContext";
 import { useColors } from "@/hooks/useColors";
+import { EXISTING_LENDLOG_LOGO } from "@/lib/branding";
 import { requestNotificationPermission } from "@/lib/notifications";
 
 const CURRENCY_OPTIONS = [
@@ -34,18 +37,38 @@ export default function OnboardingScreen() {
   const c = useColors();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { settings, completeOnboarding, saveSettings } = useStorage();
+  const { settings, completeOnboarding, skipOnboarding, saveSettings } = useStorage();
   const { themePreference, setThemePreference } = useThemeContext();
+  const { splashActive, registerHeaderTarget } = useLaunchSplash();
+
+  const brandHeaderRef = useRef<View>(null);
+  const submitLockRef = useRef(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const reportBrandHeader = useCallback(() => {
+    requestAnimationFrame(() => {
+      brandHeaderRef.current?.measureInWindow((x, y, width, height) => {
+        if (width > 0 && height > 0) {
+          registerHeaderTarget({ x, y, width, height, hasLogo: true });
+        }
+      });
+    });
+  }, [registerHeaderTarget]);
 
   // Wizard state: 1 to 6
-  const initialCurrency = settings.currency || "₹";
-  const initialIsCustom = !CURRENCY_OPTIONS.some(o => o.symbol === initialCurrency);
+  const rawInitialCurrency = settings.currency || "₹";
+  const normalizedInitialCurrency = rawInitialCurrency === "USD" ? "$" : rawInitialCurrency;
+  const initialIsCustom = !CURRENCY_OPTIONS.some((o) => o.symbol === normalizedInitialCurrency);
   const [step, setStep] = useState(1);
   const [profileName, setProfileName] = useState(settings.profileName && settings.profileName !== "Friend" ? settings.profileName : "");
-  const [currency, setCurrency] = useState(initialIsCustom ? "₹" : initialCurrency);
-  const [customCurrency, setCustomCurrency] = useState(initialIsCustom ? initialCurrency : "");
+  const [currency, setCurrency] = useState(initialIsCustom ? "₹" : normalizedInitialCurrency);
+  const [customCurrency, setCustomCurrency] = useState(initialIsCustom ? rawInitialCurrency : "");
   const [isCustomCurrency, setIsCustomCurrency] = useState(initialIsCustom);
   const [selectedTheme, setSelectedTheme] = useState<ThemePreference>(themePreference || "dark");
+
+  useEffect(() => {
+    if (step === 1) reportBrandHeader();
+  }, [step, reportBrandHeader]);
 
   const effectiveCurrency = isCustomCurrency ? (customCurrency.trim() || "₹") : currency;
   const hasSelectedCurrency = isCustomCurrency
@@ -70,24 +93,36 @@ export default function OnboardingScreen() {
   };
 
   const handleSkip = async () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    await completeOnboarding({
-      profileName: profileName.trim() || "Friend",
-      currency: effectiveCurrency,
-      theme: selectedTheme,
-    });
-    router.replace("/(tabs)");
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
+    setIsSubmitting(true);
+    try {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      await skipOnboarding();
+      router.replace("/(tabs)");
+    } finally {
+      submitLockRef.current = false;
+      setIsSubmitting(false);
+    }
   };
 
   const handleFinish = async () => {
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    await requestNotificationPermission();
-    await completeOnboarding({
-      profileName: profileName.trim() || "Friend",
-      currency: effectiveCurrency,
-      theme: selectedTheme,
-    });
-    router.replace("/(tabs)");
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
+    setIsSubmitting(true);
+    try {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      await requestNotificationPermission();
+      await completeOnboarding({
+        profileName: profileName.trim() || "Friend",
+        currency: effectiveCurrency,
+        theme: selectedTheme,
+      });
+      router.replace("/(tabs)");
+    } finally {
+      submitLockRef.current = false;
+      setIsSubmitting(false);
+    }
   };
 
   const handleSelectTheme = async (mode: ThemePreference) => {
@@ -156,7 +191,12 @@ export default function OnboardingScreen() {
                 />
               </View>
             </View>
-            <TouchableOpacity onPress={handleSkip} style={styles.skipBtn}>
+            <TouchableOpacity
+              onPress={handleSkip}
+              disabled={isSubmitting}
+              style={[styles.skipBtn, isSubmitting && { opacity: 0.6 }]}
+              accessibilityLabel="Skip setup and use defaults"
+            >
               <Text style={[styles.skipBtnText, { color: c.text3, fontFamily: "Inter_500Medium" }]}>
                 Skip
               </Text>
@@ -167,6 +207,22 @@ export default function OnboardingScreen() {
         {/* STEP 1: WELCOME */}
         {step === 1 && (
           <View style={styles.stepContent}>
+            <View style={styles.brandHeaderBar}>
+              <View
+                ref={brandHeaderRef}
+                collapsable={false}
+                onLayout={reportBrandHeader}
+                style={[styles.brandLockup, { opacity: splashActive ? 0 : 1 }]}
+                accessibilityRole="header"
+                accessibilityLabel="LendLog"
+              >
+                <Image source={EXISTING_LENDLOG_LOGO} style={styles.brandLogoIcon} contentFit="cover" />
+                <Text style={[styles.brandHeaderText, { color: c.text, fontFamily: "Inter_700Bold" }]}>
+                  Lend<Text style={{ color: c.primary }}>Log</Text>
+                </Text>
+              </View>
+            </View>
+
             <View style={styles.welcomeHero}>
               <View style={[styles.logoBadge, { backgroundColor: c.primary + "18" }]}>
                 <Feather name="book-open" size={44} color={c.primary} />
@@ -236,8 +292,10 @@ export default function OnboardingScreen() {
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={styles.textButton}
+                style={[styles.textButton, isSubmitting && { opacity: 0.6 }]}
                 onPress={handleSkip}
+                disabled={isSubmitting}
+                accessibilityRole="button"
                 accessibilityLabel="Skip setup and use defaults"
               >
                 <Text style={[styles.textButtonText, { color: c.text3, fontFamily: "Inter_500Medium" }]}>
@@ -733,8 +791,9 @@ export default function OnboardingScreen() {
 
             <View style={styles.bottomActions}>
               <TouchableOpacity
-                style={[styles.primaryButton, { backgroundColor: c.primary }]}
+                style={[styles.primaryButton, { backgroundColor: c.primary }, isSubmitting && { opacity: 0.7 }]}
                 onPress={handleFinish}
+                disabled={isSubmitting}
                 accessibilityLabel="Start Using LendLog"
               >
                 <Text style={[styles.primaryButtonText, { color: "#000", fontFamily: "Inter_700Bold" }]}>
@@ -835,9 +894,29 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "space-between",
   },
+  brandHeaderBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 34,
+    marginBottom: 4,
+  },
+  brandLockup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  brandLogoIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+  },
+  brandHeaderText: {
+    fontSize: 21,
+    letterSpacing: -0.3,
+  },
   welcomeHero: {
     alignItems: "center",
-    marginVertical: 20,
+    marginVertical: 12,
     gap: 12,
   },
   logoBadge: {
@@ -1127,7 +1206,9 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   textButton: {
+    minHeight: 48,
     alignItems: "center",
+    justifyContent: "center",
     paddingVertical: 8,
   },
   textButtonText: {

@@ -9,6 +9,8 @@ import type {
   Summary,
 } from "../types/index.ts";
 
+export const DEFAULT_PROFILE_LOGO_URI = "asset://lendlog-logo";
+
 export const DEFAULT_SETTINGS: AppSettings = {
   currency: "Rs.",
   theme: "dark",
@@ -88,18 +90,24 @@ export function createRecordObj(
 
 export const INR_SYMBOLS = new Set(["₹", "Rs.", "Rs", "INR"]);
 
+/** Map currency code "USD" to "$" for display while preserving stored currency codes. */
+export function formatCurrencyPrefix(currency: string): string {
+  return currency.trim().toUpperCase() === "USD" ? "$" : currency;
+}
+
 /** Format a monetary amount with currency-appropriate grouping and compact suffixes. */
 export function formatAmount(n: number, currency: string, compact = false): string {
   const safe = Number.isFinite(n) ? n : 0;
   const abs = Math.abs(safe);
   const isInr = INR_SYMBOLS.has(currency.trim());
+  const prefix = formatCurrencyPrefix(currency);
   if (compact) {
-    if (isInr && abs >= 100000) return `${currency}${(abs / 100000).toFixed(1)}L`;
-    if (!isInr && abs >= 1000000) return `${currency}${(abs / 1000000).toFixed(1)}M`;
-    if (abs >= 1000) return `${currency}${(abs / 1000).toFixed(1)}K`;
+    if (isInr && abs >= 100000) return `${prefix}${(abs / 100000).toFixed(1)}L`;
+    if (!isInr && abs >= 1000000) return `${prefix}${(abs / 1000000).toFixed(1)}M`;
+    if (abs >= 1000) return `${prefix}${(abs / 1000).toFixed(1)}K`;
   }
   const hasDecimals = abs % 1 !== 0;
-  return `${currency}${abs.toLocaleString(isInr ? "en-IN" : "en-US", {
+  return `${prefix}${abs.toLocaleString(isInr ? "en-IN" : "en-US", {
     minimumFractionDigits: hasDecimals ? 2 : 0,
     maximumFractionDigits: 2,
   })}`;
@@ -624,7 +632,7 @@ export function buildDueReminderSpec(
 
 export function completeOnboardingState(
   currentSettings: AppSettings,
-  prefs?: { profileName?: string; currency?: string; theme?: "system" | "dark" | "light" },
+  prefs?: { profileName?: string; currency?: string; theme?: "system" | "dark" | "light"; profilePhoto?: string },
 ) {
   const updatedSettings: AppSettings = {
     ...currentSettings,
@@ -635,7 +643,51 @@ export function completeOnboardingState(
       ? { currency: prefs.currency.trim() }
       : {}),
     ...(prefs?.theme ? { theme: prefs.theme } : {}),
+    ...(prefs?.profilePhoto !== undefined && prefs.profilePhoto.trim()
+      ? { profilePhoto: prefs.profilePhoto.trim() }
+      : {}),
     hasCompletedOnboarding: true,
   };
   return { updatedSettings, onboardingFlag: "true" };
+}
+
+/** True when the user already has records, finished setup, or customized their profile. */
+export function hasConfiguredProfile(currentSettings: AppSettings, currentRecords: Record[]): boolean {
+  if (Array.isArray(currentRecords) && currentRecords.length > 0) return true;
+  if (currentSettings.hasCompletedOnboarding === true) return true;
+  if (currentSettings.profilePhoto && currentSettings.profilePhoto.trim()) return true;
+  const name = (currentSettings.profileName || "").trim();
+  if (name && name !== DEFAULT_SETTINGS.profileName) return true;
+  const currency = (currentSettings.currency || "").trim();
+  if (currency && currency !== DEFAULT_SETTINGS.currency) return true;
+  return false;
+}
+
+/**
+ * Apply default LendLog profile settings when skipping first-time setup,
+ * without overwriting an already configured profile or existing user records.
+ */
+export function skipOnboardingWithDefaults(currentSettings: AppSettings, currentRecords: Record[]) {
+  if (hasConfiguredProfile(currentSettings, currentRecords)) {
+    return {
+      updatedSettings: {
+        ...currentSettings,
+        hasCompletedOnboarding: true,
+      },
+      onboardingFlag: "true",
+      appliedDefaults: false,
+    };
+  }
+  return {
+    updatedSettings: {
+      ...currentSettings,
+      profileName: "LendLog",
+      profilePhoto: DEFAULT_PROFILE_LOGO_URI,
+      currency: "USD",
+      theme: "dark" as const,
+      hasCompletedOnboarding: true,
+    },
+    onboardingFlag: "true",
+    appliedDefaults: true,
+  };
 }

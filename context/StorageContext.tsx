@@ -18,6 +18,7 @@ import {
   sanitizeRestoredRecords,
   sanitizeRestoredSettings,
   settleAllForInList,
+  skipOnboardingWithDefaults,
   updateRecordInList,
 } from "@/lib/ledger";
 import { syncDueReminders } from "@/lib/notifications";
@@ -51,7 +52,8 @@ interface StorageContextType {
   restoreData: (records: Record[], settings: Partial<AppSettings>) => Promise<void>;
   refresh: () => Promise<void>;
   hasCompletedOnboarding: boolean;
-  completeOnboarding: (prefs?: { profileName?: string; currency?: string; theme?: "system" | "dark" | "light" }) => Promise<void>;
+  completeOnboarding: (prefs?: { profileName?: string; currency?: string; theme?: "system" | "dark" | "light"; profilePhoto?: string }) => Promise<void>;
+  skipOnboarding: () => Promise<void>;
   resetOnboarding: () => Promise<void>;
 }
 
@@ -67,6 +69,7 @@ export function StorageProvider({ children }: { children: React.ReactNode }) {
   const recordsRef = useRef<Record[]>([]);
   const settingsRef = useRef<AppSettings>({ ...DEFAULT_SETTINGS });
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const skipInFlightRef = useRef<Promise<void> | null>(null);
 
   const enqueueWrite = useCallback(<T,>(fn: () => Promise<T>): Promise<T> => {
     const next = writeQueueRef.current.then(fn, fn);
@@ -221,6 +224,7 @@ export function StorageProvider({ children }: { children: React.ReactNode }) {
     profileName?: string;
     currency?: string;
     theme?: "system" | "dark" | "light";
+    profilePhoto?: string;
   }) => {
     const { updatedSettings, onboardingFlag } = completeOnboardingState(settingsRef.current, prefs);
     await enqueueWrite(async () => {
@@ -237,6 +241,31 @@ export function StorageProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const skipOnboarding = useCallback(() => {
+    if (skipInFlightRef.current) return skipInFlightRef.current;
+    const job = (async () => {
+      let appliedDefaults = false;
+      await enqueueWrite(async () => {
+        const result = skipOnboardingWithDefaults(settingsRef.current, recordsRef.current);
+        appliedDefaults = result.appliedDefaults;
+        await Promise.all([
+          AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(result.updatedSettings)),
+          AsyncStorage.setItem(ONBOARDING_KEY, result.onboardingFlag),
+        ]);
+        settingsRef.current = result.updatedSettings;
+        setSettings(result.updatedSettings);
+        setHasCompletedOnboarding(true);
+      });
+      if (appliedDefaults) {
+        await setThemePreference("dark");
+      }
+    })().finally(() => {
+      skipInFlightRef.current = null;
+    });
+    skipInFlightRef.current = job;
+    return job;
+  }, [enqueueWrite, setThemePreference]);
+
   const resetOnboarding = async () => {
     await AsyncStorage.setItem(ONBOARDING_KEY, "false");
     setHasCompletedOnboarding(false);
@@ -252,6 +281,7 @@ export function StorageProvider({ children }: { children: React.ReactNode }) {
         loading,
         hasCompletedOnboarding,
         completeOnboarding,
+        skipOnboarding,
         resetOnboarding,
         createRecord,
         updateRecord,

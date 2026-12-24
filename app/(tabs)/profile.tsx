@@ -26,6 +26,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStorage } from "@/context/StorageContext";
 import { useThemeContext } from "@/context/ThemeContext";
 import { useColors } from "@/hooks/useColors";
+import { resolveProfilePhotoSource } from "@/lib/branding";
 import { confirmAction, showNotice } from "@/lib/confirm";
 import { recordsToCsv } from "@/lib/ledger";
 import pkg from "../../package.json";
@@ -56,6 +57,7 @@ export default function ProfileScreen() {
 
   const summary = getSummary();
   const people = getPeople();
+  const profileImgSource = resolveProfilePhotoSource(settings.profilePhoto);
 
   const pickPhoto = async () => {
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -299,8 +301,8 @@ export default function ProfileScreen() {
       {/* Avatar card */}
       <View style={[styles.avatarCard, { backgroundColor: c.card, borderColor: c.border }]}>
         <Pressable onPress={pickPhoto} style={styles.avatarWrap}>
-          {settings.profilePhoto ? (
-            <Image source={{ uri: settings.profilePhoto }} style={styles.avatarImg} contentFit="cover" />
+          {profileImgSource ? (
+            <Image source={profileImgSource} style={styles.avatarImg} contentFit="cover" />
           ) : (
             <View style={[styles.avatarCircle, { backgroundColor: c.primary + "20", borderColor: c.primary + "40" }]}>
               <Text style={[styles.avatarInitial, { color: c.primary, fontFamily: "Inter_700Bold" }]}>

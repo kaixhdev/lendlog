@@ -3,7 +3,7 @@ import Constants from "expo-constants";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
-import React, { useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import {
   Modal, Platform, Pressable, RefreshControl, ScrollView,
   StyleSheet, Text, TouchableOpacity, View,
@@ -14,8 +14,10 @@ import { FadeInView } from "@/components/FadeInView";
 import { RecordCard } from "@/components/RecordCard";
 import { StatCard } from "@/components/StatCard";
 import { UpdateModal } from "@/components/UpdateModal";
+import { useLaunchSplash } from "@/context/LaunchSplashContext";
 import { useStorage } from "@/context/StorageContext";
 import { useColors } from "@/hooks/useColors";
+import { resolveProfilePhotoSource } from "@/lib/branding";
 import { formatAmount } from "@/lib/format";
 import { GITHUB_LATEST_RELEASE_API, parseLatestRelease, type ReleaseInfo } from "@/lib/updateCheck";
 import type { Record } from "@/types";
@@ -84,7 +86,21 @@ export default function HomeScreen() {
 
   const summary = getSummary();
   const currency = settings.currency;
+  const profileImgSource = resolveProfilePhotoSource(settings.profilePhoto);
   const recentRecords = getFilteredRecords("all", "", "newest").slice(0, 5);
+  const { splashActive, registerHeaderTarget } = useLaunchSplash();
+  const brandRef = useRef<View>(null);
+
+  const reportBrandTarget = useCallback(() => {
+    if (loading || !hasCompletedOnboarding) return;
+    requestAnimationFrame(() => {
+      brandRef.current?.measureInWindow((x, y, width, height) => {
+        if (width > 0 && height > 0) {
+          registerHeaderTarget({ x, y, width, height, hasLogo: false });
+        }
+      });
+    });
+  }, [loading, hasCompletedOnboarding, registerHeaderTarget]);
 
   const topPad = Platform.OS === "web" ? 67 : insets.top;
 
@@ -131,7 +147,14 @@ export default function HomeScreen() {
       >
         {/* Top bar */}
         <View style={styles.topBar}>
-          <Text style={[styles.appTitle, { color: c.text, fontFamily: "Inter_700Bold" }]}>LendLog</Text>
+          <View
+            ref={brandRef}
+            collapsable={false}
+            onLayout={reportBrandTarget}
+            style={{ opacity: splashActive ? 0 : 1 }}
+          >
+            <Text style={[styles.appTitle, { color: c.text, fontFamily: "Inter_700Bold" }]}>LendLog</Text>
+          </View>
           <TouchableOpacity
             onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); router.push("/profile"); }}
             style={[styles.profileBtn, { backgroundColor: c.card, borderColor: c.border }]}
@@ -139,8 +162,8 @@ export default function HomeScreen() {
             accessibilityRole="button"
             accessibilityLabel="Open Profile"
           >
-            {settings.profilePhoto ? (
-              <Image source={{ uri: settings.profilePhoto }} style={styles.profileImg} contentFit="cover" />
+            {profileImgSource ? (
+              <Image source={profileImgSource} style={styles.profileImg} contentFit="cover" />
             ) : (
               <Text style={[styles.profileInitial, { color: c.primary, fontFamily: "Inter_700Bold" }]}>
                 {settings.profileName.charAt(0).toUpperCase()}
@@ -153,7 +176,7 @@ export default function HomeScreen() {
         <View style={[styles.heroCard, { backgroundColor: c.greenCard, borderColor: c.border }]}>
           <Text style={[styles.heroLabel, { color: c.primary, fontFamily: "Inter_600SemiBold" }]}>NET BALANCE</Text>
           <Text style={[styles.heroAmount, { color: netColor, fontFamily: "Inter_700Bold" }]}>
-            {summary.netBalance === 0 ? `${currency}0` : (summary.netBalance > 0 ? "+" : "-") + fmt(summary.netBalance, currency)}
+            {summary.netBalance === 0 ? fmt(0, currency) : (summary.netBalance > 0 ? "+" : "-") + fmt(summary.netBalance, currency)}
           </Text>
           <Text style={[styles.heroSub, { color: c.text2, fontFamily: "Inter_400Regular" }]}>{netLabel}</Text>
           <View style={[styles.heroDivider, { backgroundColor: c.border }]} />

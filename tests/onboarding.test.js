@@ -1,6 +1,13 @@
 const { test, describe } = require("node:test");
 const assert = require("node:assert/strict");
-const { resolveOnboardingState, completeOnboardingState } = require("../lib/ledger.ts");
+const {
+  DEFAULT_PROFILE_LOGO_URI,
+  resolveOnboardingState,
+  completeOnboardingState,
+  skipOnboardingWithDefaults,
+  hasConfiguredProfile,
+  sanitizeRestoredSettings,
+} = require("../lib/ledger.ts");
 
 describe("LendLog Onboarding & Existing User Protection Tests", () => {
   test("Fresh install: wizard runs when no records, settings, or flags exist", () => {
@@ -54,5 +61,66 @@ describe("LendLog Onboarding & Existing User Protection Tests", () => {
     assert.strictEqual(updatedSettings.theme, "light");
     assert.strictEqual(updatedSettings.hasCompletedOnboarding, true);
     assert.strictEqual(onboardingFlag, "true");
+  });
+
+  test("skipOnboardingWithDefaults creates LendLog / USD / dark / default logo profile and persists on restart", () => {
+    const initial = { currency: "Rs.", theme: "dark", profileName: "Friend" };
+    const { updatedSettings, onboardingFlag, appliedDefaults } = skipOnboardingWithDefaults(initial, []);
+
+    assert.strictEqual(appliedDefaults, true);
+    assert.strictEqual(onboardingFlag, "true");
+    assert.strictEqual(updatedSettings.profileName, "LendLog");
+    assert.strictEqual(updatedSettings.profilePhoto, DEFAULT_PROFILE_LOGO_URI);
+    assert.strictEqual(updatedSettings.currency, "USD");
+    assert.strictEqual(updatedSettings.theme, "dark");
+    assert.strictEqual(updatedSettings.hasCompletedOnboarding, true);
+
+    // Simulate app restart reading persisted AsyncStorage values back
+    const restarted = resolveOnboardingState({
+      oRaw: onboardingFlag,
+      rRaw: null,
+      sRaw: JSON.stringify(updatedSettings),
+    });
+    assert.strictEqual(restarted.hasCompletedOnboarding, true);
+    assert.strictEqual(restarted.loadedSettings.profileName, "LendLog");
+    assert.strictEqual(restarted.loadedSettings.profilePhoto, DEFAULT_PROFILE_LOGO_URI);
+    assert.strictEqual(restarted.loadedSettings.currency, "USD");
+    assert.strictEqual(restarted.loadedSettings.theme, "dark");
+
+    // Backup sanitization preserves default logo & USD currency
+    const safeRestored = sanitizeRestoredSettings(updatedSettings);
+    assert.strictEqual(safeRestored.profilePhoto, DEFAULT_PROFILE_LOGO_URI);
+    assert.strictEqual(safeRestored.currency, "USD");
+  });
+
+  test("skipOnboardingWithDefaults is idempotent and does not overwrite existing configured profile or records", () => {
+    const configured = {
+      currency: "₹",
+      theme: "light",
+      profileName: "Kailash",
+      profilePhoto: "file:///doc/avatar.jpg",
+      hasCompletedOnboarding: false,
+    };
+    assert.strictEqual(hasConfiguredProfile(configured, []), true);
+    const res1 = skipOnboardingWithDefaults(configured, []);
+    assert.strictEqual(res1.appliedDefaults, false);
+    assert.strictEqual(res1.updatedSettings.profileName, "Kailash");
+    assert.strictEqual(res1.updatedSettings.currency, "₹");
+    assert.strictEqual(res1.updatedSettings.theme, "light");
+    assert.strictEqual(res1.updatedSettings.profilePhoto, "file:///doc/avatar.jpg");
+    assert.strictEqual(res1.updatedSettings.hasCompletedOnboarding, true);
+
+    // Existing records even with default settings must not be overwritten
+    const existingRecords = [{ id: "r1", name: "Sam", amount: 100, paid_amount: 0, settled: false }];
+    const res2 = skipOnboardingWithDefaults({ currency: "Rs.", theme: "dark", profileName: "Friend" }, existingRecords);
+    assert.strictEqual(res2.appliedDefaults, false);
+    assert.strictEqual(res2.updatedSettings.profileName, "Friend");
+    assert.strictEqual(res2.updatedSettings.currency, "Rs.");
+
+    // Rapid duplicate call on already-skipped profile makes no conflicting overwrite
+    const skippedOnce = skipOnboardingWithDefaults({ currency: "Rs.", theme: "dark", profileName: "Friend" }, []);
+    const skippedTwice = skipOnboardingWithDefaults(skippedOnce.updatedSettings, []);
+    assert.strictEqual(skippedTwice.appliedDefaults, false);
+    assert.deepStrictEqual(skippedTwice.updatedSettings, skippedOnce.updatedSettings);
   });
 });

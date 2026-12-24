@@ -15,6 +15,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { AnimatedLaunchSplash } from "@/components/AnimatedLaunchSplash";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { LaunchSplashProvider, useLaunchSplash } from "@/context/LaunchSplashContext";
 import { StorageProvider } from "@/context/StorageContext";
 import { ThemeProvider } from "@/context/ThemeContext";
 
@@ -41,6 +42,41 @@ function RootLayoutNav() {
   );
 }
 
+function RootLayoutShell() {
+  const { setSplashActive } = useLaunchSplash();
+  const [splashReady, setSplashReady] = useState(false);
+  const [splashDone, setSplashDone] = useState(false);
+
+  const handleSplashReady = useCallback(() => setSplashReady(true), []);
+  const handleSplashFinish = useCallback(() => {
+    setSplashActive(false);
+    setSplashDone(true);
+  }, [setSplashActive]);
+
+  useEffect(() => {
+    if (splashReady) {
+      SplashScreen.hideAsync().catch(() => {});
+      return;
+    }
+    const fallback = setTimeout(() => setSplashReady(true), 400);
+    return () => clearTimeout(fallback);
+  }, [splashReady]);
+
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <KeyboardProvider>
+        <RootLayoutNav />
+      </KeyboardProvider>
+      {!splashDone && (
+        <AnimatedLaunchSplash
+          onReady={handleSplashReady}
+          onFinish={handleSplashFinish}
+        />
+      )}
+    </GestureHandlerRootView>
+  );
+}
+
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,
@@ -49,22 +85,6 @@ export default function RootLayout() {
     Inter_700Bold,
   });
 
-  const [splashReady, setSplashReady] = useState(false);
-  const [splashDone, setSplashDone] = useState(false);
-
-  const handleSplashReady = useCallback(() => setSplashReady(true), []);
-  const handleSplashFinish = useCallback(() => setSplashDone(true), []);
-
-  useEffect(() => {
-    if (!fontsLoaded && !fontError) return;
-    if (splashReady) {
-      SplashScreen.hideAsync().catch(() => {});
-      return;
-    }
-    const fallback = setTimeout(() => setSplashReady(true), 400);
-    return () => clearTimeout(fallback);
-  }, [fontsLoaded, fontError, splashReady]);
-
   if (!fontsLoaded && !fontError) return null;
 
   return (
@@ -72,17 +92,9 @@ export default function RootLayout() {
       <ErrorBoundary>
         <ThemeProvider>
           <StorageProvider>
-            <GestureHandlerRootView style={{ flex: 1 }}>
-              <KeyboardProvider>
-                <RootLayoutNav />
-              </KeyboardProvider>
-              {!splashDone && (
-                <AnimatedLaunchSplash
-                  onReady={handleSplashReady}
-                  onFinish={handleSplashFinish}
-                />
-              )}
-            </GestureHandlerRootView>
+            <LaunchSplashProvider>
+              <RootLayoutShell />
+            </LaunchSplashProvider>
           </StorageProvider>
         </ThemeProvider>
       </ErrorBoundary>

@@ -214,9 +214,12 @@ describe("LendLog Core Calculation & Financial Integrity Tests", () => {
   test("formatAmount formats INR (L/K/en-IN) vs USD (M/K/en-US) and handles NaN/negatives", () => {
     assert.strictEqual(formatAmount(150000, "₹", true), "₹1.5L");
     assert.strictEqual(formatAmount(150000, "$", true), "$150.0K");
+    assert.strictEqual(formatAmount(150000, "USD", true), "$150.0K");
     assert.strictEqual(formatAmount(2500000, "$", true), "$2.5M");
     assert.strictEqual(formatAmount(125000, "₹", false), "₹1,25,000");
     assert.strictEqual(formatAmount(125000, "$", false), "$125,000");
+    assert.strictEqual(formatAmount(125000, "USD", false), "$125,000");
+    assert.strictEqual(formatAmount(0, "USD", true), "$0");
     assert.strictEqual(formatAmount(NaN, "$", false), "$0");
     assert.strictEqual(formatAmount(-42.5, "$", false), "$42.50");
   });
