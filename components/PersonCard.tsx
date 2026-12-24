@@ -1,7 +1,8 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import React, { useEffect, useRef } from "react";
-import { Animated, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import React, { memo } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import Animated, { ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useColors } from "@/hooks/useColors";
 import { formatAmount } from "@/lib/format";
 import { isPersonSettled } from "@/lib/ledger";
@@ -16,77 +17,75 @@ interface Props {
 
 const fmt = (n: number, currency: string) => formatAmount(n, currency, false);
 
-export function PersonCard({ person, currency, onTap, onLongPress }: Props) {
+export const PersonCard = memo(function PersonCard({ person, currency, onTap, onLongPress }: Props) {
   const c = useColors();
-  const fadeAnim = useRef(new Animated.Value(0)).current;
-  const pressAnim = useRef(new Animated.Value(1)).current;
-  const initial = person.name.charAt(0).toUpperCase();
+  const pressScale = useSharedValue(1);
+  const initial = (person.name.trim() || "?").charAt(0).toUpperCase();
   const isAllSettled = isPersonSettled(person);
   const netPositive = person.netBalance >= 0;
   const netColor = person.netBalance === 0 ? c.text2 : netPositive ? c.primary : c.danger;
   const avatarColor = isAllSettled ? c.primary : person.netBalance === 0 ? c.orange : netPositive ? c.primary : c.danger;
 
-  useEffect(() => {
-    try {
-      Animated.timing(fadeAnim, { toValue: 1, duration: 180, useNativeDriver: true }).start();
-    } catch {}
-  }, []);
-
-  const handlePressIn = () => {
-    try {
-      Animated.timing(pressAnim, { toValue: 0.9, duration: 80, useNativeDriver: true }).start();
-    } catch {}
-  };
-
-  const handlePressOut = () => {
-    try {
-      Animated.timing(pressAnim, { toValue: 1, duration: 100, useNativeDriver: true }).start();
-    } catch {}
-  };
+  const animStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: pressScale.value }],
+  }));
 
   return (
-    <Animated.View style={{ opacity: fadeAnim }}>
-      <TouchableOpacity
-        activeOpacity={1}
-        onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onTap(person); }}
-        onLongPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); onLongPress(person); }}
-        onPressIn={handlePressIn}
-        onPressOut={handlePressOut}
-      >
-        <Animated.View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, transform: [{ scale: pressAnim }] }]}>
-          <View style={[styles.avatar, { backgroundColor: avatarColor + "20", borderColor: avatarColor + "40", borderWidth: 1.5 }]}>
-            <Text style={[styles.initial, { color: avatarColor, fontFamily: "Inter_700Bold" }]}>{initial}</Text>
-          </View>
-          <View style={styles.info}>
-            <Text style={[styles.name, { color: c.text, fontFamily: "Inter_600SemiBold" }]} numberOfLines={1}>{person.name}</Text>
-            <Text style={[styles.sub, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
-              {person.recordCount} record{person.recordCount !== 1 ? "s" : ""}
-            </Text>
-          </View>
-          <View style={styles.right}>
-            <Text style={[styles.balance, { color: netColor, fontFamily: "Inter_700Bold" }]}>
-              {isAllSettled
-                ? "Settled"
-                : person.netBalance === 0
-                  ? "Balanced"
-                  : (netPositive ? "+" : "-") + fmt(person.netBalance, currency)}
-            </Text>
-            <Text style={[styles.balanceSub, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
-              {isAllSettled
-                ? "all clear"
-                : person.netBalance === 0
-                  ? "offset pending"
-                  : netPositive
-                    ? "owes you"
-                    : "you owe"}
-            </Text>
-          </View>
-          <Feather name="chevron-right" size={16} color={c.text3} style={{ marginLeft: 4 }} />
-        </Animated.View>
-      </TouchableOpacity>
-    </Animated.View>
+    <Pressable
+      onPress={() => {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        onTap(person);
+      }}
+      onLongPress={() => {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+        onLongPress(person);
+      }}
+      onPressIn={() => {
+        pressScale.value = withTiming(0.975, { duration: 75, reduceMotion: ReduceMotion.System });
+      }}
+      onPressOut={() => {
+        pressScale.value = withTiming(1, { duration: 120, reduceMotion: ReduceMotion.System });
+      }}
+      accessibilityRole="button"
+      accessibilityLabel={`${person.name}, ${person.recordCount} records`}
+    >
+      <Animated.View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }, animStyle]}>
+        <View style={[styles.avatar, { backgroundColor: avatarColor + "20", borderColor: avatarColor + "40", borderWidth: 1.5 }]}>
+          <Text style={[styles.initial, { color: avatarColor, fontFamily: "Inter_700Bold" }]}>{initial}</Text>
+        </View>
+        <View style={styles.info}>
+          <Text style={[styles.name, { color: c.text, fontFamily: "Inter_600SemiBold" }]} numberOfLines={1}>{person.name}</Text>
+          <Text style={[styles.sub, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
+            {person.recordCount} record{person.recordCount !== 1 ? "s" : ""}
+          </Text>
+        </View>
+        <View style={styles.right}>
+          <Text
+            style={[styles.balance, { color: netColor, fontFamily: "Inter_700Bold" }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            {isAllSettled
+              ? "Settled"
+              : person.netBalance === 0
+                ? "Balanced"
+                : (netPositive ? "+" : "-") + fmt(person.netBalance, currency)}
+          </Text>
+          <Text style={[styles.balanceSub, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
+            {isAllSettled
+              ? "all clear"
+              : person.netBalance === 0
+                ? "offset pending"
+                : netPositive
+                  ? "owes you"
+                  : "you owe"}
+          </Text>
+        </View>
+        <Feather name="chevron-right" size={16} color={c.text3} style={{ marginLeft: 4 }} />
+      </Animated.View>
+    </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: { flexDirection: "row", alignItems: "center", padding: 14, borderRadius: 14, borderWidth: 1, marginBottom: 10, gap: 12 },

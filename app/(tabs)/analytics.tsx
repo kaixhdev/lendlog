@@ -1,8 +1,9 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Platform, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import Animated, { Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AddRecordModal } from "@/components/AddRecordModal";
 import { BarChart } from "@/components/BarChart";
@@ -25,6 +26,7 @@ export default function AnalyticsScreen() {
   const [selectedPerson, setSelectedPerson] = useState<PersonStats | null>(null);
   const [showPersonModal, setShowPersonModal] = useState(false);
   const [editRecord, setEditRecord] = useState<Record | null>(null);
+  const [addPersonName, setAddPersonName] = useState<string | undefined>(undefined);
   const [showEditModal, setShowEditModal] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -34,14 +36,28 @@ export default function AnalyticsScreen() {
   const currency = settings.currency;
   const topPad = Platform.OS === "web" ? 67 : insets.top;
 
-  const topDebtors = people.filter((p) => p.netBalance > 0).slice(0, 5);
-  const topCreditors = people.filter((p) => p.netBalance < 0).slice(0, 5);
+  const topDebtors = useMemo(() => people.filter((p) => p.netBalance > 0).slice(0, 5), [people]);
+  const topCreditors = useMemo(() => people.filter((p) => p.netBalance < 0).slice(0, 5), [people]);
 
-  const onRefresh = async () => {
+  const settlementPct = useSharedValue(0);
+
+  useEffect(() => {
+    settlementPct.value = withTiming(summary.settlementRate, {
+      duration: 420,
+      easing: Easing.out(Easing.cubic),
+      reduceMotion: ReduceMotion.System,
+    });
+  }, [summary.settlementRate, settlementPct]);
+
+  const settlementBarStyle = useAnimatedStyle(() => ({
+    width: `${settlementPct.value}%`,
+  }));
+
+  const onRefresh = useCallback(async () => {
     setRefreshing(true);
     await refresh();
     setRefreshing(false);
-  };
+  }, [refresh]);
 
   return (
     <View style={[styles.container, { backgroundColor: c.background }]}>
@@ -119,7 +135,7 @@ export default function AnalyticsScreen() {
             <Text style={[styles.settlementPct, { color: c.primary, fontFamily: "Inter_700Bold" }]}>{summary.settlementRate}%</Text>
           </View>
           <View style={[styles.progressBar, { backgroundColor: c.border }]}>
-            <View style={[styles.progressFill, { backgroundColor: c.primary, width: `${summary.settlementRate}%` }]} />
+            <Animated.View style={[styles.progressFill, { backgroundColor: c.primary }, settlementBarStyle]} />
           </View>
           <Text style={[styles.settlementSub, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
             {summary.settledRecords} of {summary.totalRecords} records settled
@@ -154,10 +170,10 @@ export default function AnalyticsScreen() {
                   <Text style={[styles.rankNumText, { color: c.primary, fontFamily: "Inter_700Bold" }]}>{i + 1}</Text>
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.rankName, { color: c.text, fontFamily: "Inter_600SemiBold" }]}>{p.name}</Text>
+                  <Text style={[styles.rankName, { color: c.text, fontFamily: "Inter_600SemiBold" }]} numberOfLines={1}>{p.name}</Text>
                   <Text style={[styles.rankSub, { color: c.text3, fontFamily: "Inter_400Regular" }]}>{p.recordCount} records</Text>
                 </View>
-                <Text style={[styles.rankAmt, { color: c.primary, fontFamily: "Inter_700Bold" }]}>{fmt(p.netBalance, currency)}</Text>
+                <Text style={[styles.rankAmt, { color: c.primary, fontFamily: "Inter_700Bold" }]} numberOfLines={1} adjustsFontSizeToFit>{fmt(p.netBalance, currency)}</Text>
                 <Feather name="chevron-right" size={16} color={c.text3} />
               </TouchableOpacity>
             ))}
@@ -186,10 +202,10 @@ export default function AnalyticsScreen() {
                   <Text style={[styles.rankNumText, { color: c.danger, fontFamily: "Inter_700Bold" }]}>{i + 1}</Text>
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.rankName, { color: c.text, fontFamily: "Inter_600SemiBold" }]}>{p.name}</Text>
+                  <Text style={[styles.rankName, { color: c.text, fontFamily: "Inter_600SemiBold" }]} numberOfLines={1}>{p.name}</Text>
                   <Text style={[styles.rankSub, { color: c.text3, fontFamily: "Inter_400Regular" }]}>{p.recordCount} records</Text>
                 </View>
-                <Text style={[styles.rankAmt, { color: c.danger, fontFamily: "Inter_700Bold" }]}>{fmt(Math.abs(p.netBalance), currency)}</Text>
+                <Text style={[styles.rankAmt, { color: c.danger, fontFamily: "Inter_700Bold" }]} numberOfLines={1} adjustsFontSizeToFit>{fmt(Math.abs(p.netBalance), currency)}</Text>
                 <Feather name="chevron-right" size={16} color={c.text3} />
               </TouchableOpacity>
             ))}
@@ -209,13 +225,15 @@ export default function AnalyticsScreen() {
         person={selectedPerson}
         visible={showPersonModal}
         onClose={() => setShowPersonModal(false)}
-        onEditRecord={(record) => { setEditRecord(record); setShowEditModal(true); }}
+        onEditRecord={(record) => { setAddPersonName(undefined); setEditRecord(record); setShowEditModal(true); }}
+        onAddRecord={(personName) => { setEditRecord(null); setAddPersonName(personName); setShowEditModal(true); }}
       />
 
       <AddRecordModal
         visible={showEditModal}
-        onClose={() => { setShowEditModal(false); setEditRecord(null); }}
+        onClose={() => { setShowEditModal(false); setEditRecord(null); setAddPersonName(undefined); }}
         initialType={editRecord?.type ?? "lent"}
+        initialName={addPersonName}
         editRecord={editRecord}
       />
     </View>
@@ -245,7 +263,7 @@ const styles = StyleSheet.create({
   rankNumText: { fontSize: 14 },
   rankName: { fontSize: 15 },
   rankSub: { fontSize: 12 },
-  rankAmt: { fontSize: 18 },
+  rankAmt: { fontSize: 18, maxWidth: "42%" },
   empty: { alignItems: "center", paddingTop: 40, gap: 8 },
   emptyTitle: { fontSize: 18 },
   emptyText: { fontSize: 14, textAlign: "center" },

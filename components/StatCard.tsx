@@ -1,4 +1,4 @@
-import React from "react";
+import React, { memo } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useColors } from "@/hooks/useColors";
 
@@ -10,7 +10,7 @@ interface Props {
   onPress?: () => void;
 }
 
-export function StatCard({ title, value, color, subtitle, onPress }: Props) {
+export const StatCard = memo(function StatCard({ title, value, color, subtitle, onPress }: Props) {
   const c = useColors();
   const valueColor = color ?? c.text;
   const content = (
@@ -38,7 +38,7 @@ export function StatCard({ title, value, color, subtitle, onPress }: Props) {
       {content}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: { flex: 1, padding: 14, borderRadius: 12, borderWidth: 1, gap: 4, minWidth: 0 },

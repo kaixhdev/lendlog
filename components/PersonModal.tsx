@@ -1,6 +1,6 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Modal, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColors } from "@/hooks/useColors";
@@ -15,11 +15,12 @@ interface Props {
   visible: boolean;
   onClose: () => void;
   onEditRecord: (record: Record) => void;
+  onAddRecord?: (personName: string) => void;
 }
 
 const fmt = (n: number, currency: string) => formatAmount(n, currency, false);
 
-export function PersonModal({ person, visible, onClose, onEditRecord }: Props) {
+export function PersonModal({ person, visible, onClose, onEditRecord, onAddRecord }: Props) {
   const c = useColors();
   const insets = useSafeAreaInsets();
   const { getPeople, settleAllFor, deleteAllFor, renamePerson, settings } = useStorage();
@@ -47,13 +48,17 @@ export function PersonModal({ person, visible, onClose, onEditRecord }: Props) {
     };
   }, []);
 
+  const sortedRecords = useMemo(() => {
+    if (!livePerson) return [];
+    return [...livePerson.records].sort((a, b) => b.created.localeCompare(a.created));
+  }, [livePerson]);
+
   if (!livePerson) return null;
 
   const modalTopPad = Math.max(insets.top, Platform.OS === "android" ? (StatusBar.currentHeight || 28) : 20);
   const isAllSettled = isPersonSettled(livePerson);
   const netPositive = livePerson.netBalance >= 0;
   const netColor = livePerson.netBalance === 0 ? c.text2 : netPositive ? c.primary : c.danger;
-  const sortedRecords = [...livePerson.records].sort((a, b) => b.created.localeCompare(a.created));
   const visibleRecords = showAllTx ? sortedRecords : sortedRecords.slice(0, 8);
   const hasUnsettled = livePerson.records.some((r) => !r.settled);
 
@@ -109,13 +114,17 @@ export function PersonModal({ person, visible, onClose, onEditRecord }: Props) {
     }
   };
 
-  const openTransaction = (r: Record) => {
+  const scheduleModalAction = (fn: () => void) => {
     onClose();
     if (editTimerRef.current) clearTimeout(editTimerRef.current);
     editTimerRef.current = setTimeout(() => {
       editTimerRef.current = null;
-      onEditRecord(r);
-    }, 300);
+      fn();
+    }, 260);
+  };
+
+  const openTransaction = (r: Record) => {
+    scheduleModalAction(() => onEditRecord(r));
   };
 
   return (
@@ -139,10 +148,14 @@ export function PersonModal({ person, visible, onClose, onEditRecord }: Props) {
           </TouchableOpacity>
         </View>
 
-        <ScrollView contentContainerStyle={styles.body}>
+        <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
           <View style={[styles.netCard, { backgroundColor: c.greenCard, borderColor: c.border }]}>
             <Text style={[styles.netLabel, { color: c.text3, fontFamily: "Inter_400Regular" }]}>NET BALANCE</Text>
-            <Text style={[styles.netValue, { color: netColor, fontFamily: "Inter_700Bold" }]}>
+            <Text
+              style={[styles.netValue, { color: netColor, fontFamily: "Inter_700Bold" }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+            >
               {isAllSettled
                 ? "All Settled"
                 : livePerson.netBalance === 0
@@ -247,6 +260,23 @@ export function PersonModal({ person, visible, onClose, onEditRecord }: Props) {
             </TouchableOpacity>
           )}
 
+          {onAddRecord && (
+            <TouchableOpacity
+              style={[styles.quickAddBtn, { backgroundColor: c.primary + "15", borderColor: c.primary + "35" }]}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                scheduleModalAction(() => onAddRecord(livePerson.name));
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`Add record for ${livePerson.name}`}
+            >
+              <Feather name="plus" size={16} color={c.primary} />
+              <Text style={[styles.quickAddText, { color: c.primary, fontFamily: "Inter_600SemiBold" }]}>
+                Add Record
+              </Text>
+            </TouchableOpacity>
+          )}
+
           <View style={styles.actions}>
             {hasUnsettled && (
               <TouchableOpacity
@@ -298,9 +328,9 @@ const styles = StyleSheet.create({
   renameLabel: { fontSize: 11, letterSpacing: 0.8 },
   renameInput: { height: 46, borderRadius: 10, borderWidth: 1, paddingHorizontal: 12, fontSize: 15 },
   renameBtns: { flexDirection: "row", gap: 8 },
-  ghostBtn: { flex: 1, borderWidth: 1, borderRadius: 10, minHeight: 44, alignItems: "center", justifyContent: "center" },
+  ghostBtn: { flex: 1, borderWidth: 1, borderRadius: 10, minHeight: 48, alignItems: "center", justifyContent: "center" },
   ghostBtnText: { fontSize: 14 },
-  primaryBtn: { flex: 1, borderRadius: 10, minHeight: 44, alignItems: "center", justifyContent: "center" },
+  primaryBtn: { flex: 1, borderRadius: 10, minHeight: 48, alignItems: "center", justifyContent: "center" },
   primaryBtnText: { fontSize: 14 },
   sectionTitle: { fontSize: 16, marginTop: 4 },
   txRow: { flexDirection: "row", alignItems: "center", borderRadius: 12, borderWidth: 1, overflow: "hidden", marginBottom: 6 },
@@ -309,8 +339,10 @@ const styles = StyleSheet.create({
   txDate: { fontSize: 12, paddingLeft: 10, paddingBottom: 10 },
   txAmt: { fontSize: 16, paddingRight: 12, paddingTop: 10 },
   txSettled: { fontSize: 11, paddingRight: 12, paddingBottom: 10 },
-  showAllBtn: { alignItems: "center", justifyContent: "center", minHeight: 44, borderRadius: 12, borderWidth: 1 },
+  showAllBtn: { alignItems: "center", justifyContent: "center", minHeight: 48, borderRadius: 12, borderWidth: 1 },
   showAllText: { fontSize: 13 },
+  quickAddBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, minHeight: 48, padding: 14, borderRadius: 12, borderWidth: 1, marginTop: 4 },
+  quickAddText: { fontSize: 14 },
   actions: { flexDirection: "row", gap: 10, marginTop: 8 },
   actionBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, minHeight: 48, padding: 14, borderRadius: 12, borderWidth: 1 },
   actionText: { fontSize: 14 },

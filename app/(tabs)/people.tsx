@@ -1,7 +1,7 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import React, { useMemo, useState } from "react";
-import { FlatList, Platform, RefreshControl, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import React, { useCallback, useMemo, useState } from "react";
+import { FlatList, Platform, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AddRecordModal } from "@/components/AddRecordModal";
 import { PersonCard } from "@/components/PersonCard";
@@ -28,6 +28,7 @@ export default function PeopleScreen() {
   const [selectedPerson, setSelectedPerson] = useState<PersonStats | null>(null);
   const [showPersonModal, setShowPersonModal] = useState(false);
   const [editRecord, setEditRecord] = useState<Record | null>(null);
+  const [addPersonName, setAddPersonName] = useState<string | undefined>(undefined);
   const [showEditModal, setShowEditModal] = useState(false);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<PeopleFilter>("all");
@@ -48,16 +49,43 @@ export default function PeopleScreen() {
     });
   }, [allPeople, search, filter]);
 
-  const onRefresh = async () => {
+  const onRefresh = useCallback(async () => {
     setRefreshing(true);
     await refresh();
     setRefreshing(false);
-  };
+  }, [refresh]);
 
-  const handleLongPress = (person: PersonStats) => {
+  const handleOpenPerson = useCallback((person: PersonStats) => {
     setSelectedPerson(person);
     setShowPersonModal(true);
-  };
+  }, []);
+
+  const handleEditRecord = useCallback((record: Record) => {
+    setAddPersonName(undefined);
+    setEditRecord(record);
+    setShowEditModal(true);
+  }, []);
+
+  const handleAddRecordForPerson = useCallback((personName: string) => {
+    setEditRecord(null);
+    setAddPersonName(personName);
+    setShowEditModal(true);
+  }, []);
+
+  const emptyComponent = useMemo(
+    () => (
+      <View style={styles.empty}>
+        <Feather name="users" size={40} color={c.text3} />
+        <Text style={[styles.emptyTitle, { color: c.text2, fontFamily: "Inter_600SemiBold" }]}>
+          {allPeople.length === 0 ? "No people yet" : "No matches"}
+        </Text>
+        <Text style={[styles.emptyText, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
+          {allPeople.length === 0 ? "Add a lending record to see people here" : "Try a different search or filter"}
+        </Text>
+      </View>
+    ),
+    [allPeople.length, c.text2, c.text3],
+  );
 
   return (
     <View style={[styles.container, { backgroundColor: c.background }]}>
@@ -90,18 +118,14 @@ export default function PeopleScreen() {
           )}
         </View>
 
-        <FlatList
-          horizontal
-          data={PEOPLE_FILTERS}
-          keyExtractor={(i) => i.value}
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.chips}
-          renderItem={({ item }) => (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.chips}>
+          {PEOPLE_FILTERS.map((item) => (
             <TouchableOpacity
+              key={item.value}
               accessibilityRole="button"
               accessibilityState={{ selected: filter === item.value }}
               accessibilityLabel={`Filter by ${item.label}`}
-              hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                 setFilter(item.value);
@@ -123,32 +147,28 @@ export default function PeopleScreen() {
                 {item.label}
               </Text>
             </TouchableOpacity>
-          )}
-        />
+          ))}
+        </ScrollView>
       </View>
 
       <FlatList
         data={people}
         keyExtractor={(p) => p.name.toLowerCase()}
+        initialNumToRender={12}
+        maxToRenderPerBatch={10}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS === "android"}
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={c.primary} />}
         contentContainerStyle={[styles.list, { paddingBottom: Platform.OS === "web" ? 100 : insets.bottom + 90 }]}
-        ListEmptyComponent={() => (
-          <View style={styles.empty}>
-            <Feather name="users" size={40} color={c.text3} />
-            <Text style={[styles.emptyTitle, { color: c.text2, fontFamily: "Inter_600SemiBold" }]}>
-              {allPeople.length === 0 ? "No people yet" : "No matches"}
-            </Text>
-            <Text style={[styles.emptyText, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
-              {allPeople.length === 0 ? "Add a lending record to see people here" : "Try a different search or filter"}
-            </Text>
-          </View>
-        )}
+        ListEmptyComponent={emptyComponent}
         renderItem={({ item }) => (
           <PersonCard
             person={item}
             currency={currency}
-            onTap={(person) => { setSelectedPerson(person); setShowPersonModal(true); }}
-            onLongPress={handleLongPress}
+            onTap={handleOpenPerson}
+            onLongPress={handleOpenPerson}
           />
         )}
       />
@@ -157,13 +177,15 @@ export default function PeopleScreen() {
         person={selectedPerson}
         visible={showPersonModal}
         onClose={() => setShowPersonModal(false)}
-        onEditRecord={(record) => { setEditRecord(record); setShowEditModal(true); }}
+        onEditRecord={handleEditRecord}
+        onAddRecord={handleAddRecordForPerson}
       />
 
       <AddRecordModal
         visible={showEditModal}
-        onClose={() => { setShowEditModal(false); setEditRecord(null); }}
+        onClose={() => { setShowEditModal(false); setEditRecord(null); setAddPersonName(undefined); }}
         initialType={editRecord?.type ?? "lent"}
+        initialName={addPersonName}
         editRecord={editRecord}
       />
     </View>
@@ -180,7 +202,7 @@ const styles = StyleSheet.create({
   searchBar: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, height: 44, borderRadius: 12, borderWidth: 1 },
   searchInput: { flex: 1, fontSize: 14, height: 44 },
   chips: { gap: 8 },
-  chip: { paddingHorizontal: 14, paddingVertical: 7, minHeight: 34, justifyContent: "center", borderRadius: 20, borderWidth: 1 },
+  chip: { paddingHorizontal: 14, paddingVertical: 8, minHeight: 38, justifyContent: "center", borderRadius: 20, borderWidth: 1 },
   chipText: { fontSize: 13 },
   list: { padding: 16 },
   empty: { alignItems: "center", paddingTop: 80, gap: 8 },

@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { useColorScheme } from "react-native";
 
 export type ThemePreference = "system" | "dark" | "light";
@@ -54,16 +54,19 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       ? (systemScheme === "light" ? "light" : "dark")
       : themePreference;
 
+  const value = useMemo(
+    () => ({
+      theme: activeTheme,
+      themePreference,
+      themeLoaded,
+      setThemePreference,
+      toggleTheme,
+    }),
+    [activeTheme, themePreference, themeLoaded, setThemePreference, toggleTheme],
+  );
+
   return (
-    <ThemeContext.Provider
-      value={{
-        theme: activeTheme,
-        themePreference,
-        themeLoaded,
-        setThemePreference,
-        toggleTheme,
-      }}
-    >
+    <ThemeContext.Provider value={value}>
       {children}
     </ThemeContext.Provider>
   );

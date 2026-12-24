@@ -8,6 +8,21 @@ export const GITHUB_LATEST_RELEASE_API =
   "https://api.github.com/repos/kaixhdev/lendlog/releases/latest";
 export const GITHUB_RELEASES_FALLBACK_URL =
   "https://github.com/kaixhdev/lendlog/releases/latest";
+export const UPDATE_CHECK_LAST_TS_KEY = "lendlog_last_update_check_ts";
+export const UPDATE_CHECK_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
+/** Return true when enough time has elapsed since the previous automatic release check. */
+export function shouldCheckForUpdates(
+  lastCheckedMs: number | null | undefined,
+  nowMs = Date.now(),
+  cooldownMs = UPDATE_CHECK_COOLDOWN_MS,
+): boolean {
+  if (typeof lastCheckedMs !== "number" || !Number.isFinite(lastCheckedMs) || lastCheckedMs <= 0) {
+    return true;
+  }
+  if (nowMs < lastCheckedMs) return true;
+  return nowMs - lastCheckedMs >= cooldownMs;
+}
 
 const REPO_URL_PREFIX = "https://github.com/kaixhdev/lendlog";
 

@@ -20,6 +20,11 @@ export const LENDLOG_PATHS = {
 } as const;
 
 export const LENDLOG_BRAND_GREEN = "#00C853";
+export const LENDLOG_LOCKUP_GAP = 9;
+export const LENDLOG_WORDMARK_STYLE = {
+  letterSpacing: -0.4,
+  includeFontPadding: false,
+} as const;
 
 interface EmblemProps {
   size?: number;
@@ -64,6 +69,33 @@ export function LendLogEmblem({
   );
 }
 
+interface WordmarkProps {
+  textColor?: string;
+  accentColor?: string;
+  fontSize?: number;
+  fontsReady?: boolean;
+}
+
+/** Shared LendLog dual-tone wordmark text used by both splash and headers. */
+export function LendLogWordmark({
+  textColor = "#F4F4F4",
+  accentColor = LENDLOG_BRAND_GREEN,
+  fontSize = 23,
+  fontsReady = true,
+}: WordmarkProps) {
+  return (
+    <Text
+      style={[
+        styles.wordmark,
+        { color: textColor, fontSize },
+        fontsReady ? { fontFamily: "Inter_700Bold" } : { fontWeight: "700" },
+      ]}
+    >
+      Lend<Text style={{ color: accentColor }}>Log</Text>
+    </Text>
+  );
+}
+
 interface LockupProps {
   textColor?: string;
   accentColor?: string;
@@ -83,15 +115,12 @@ export function LendLogBrandLockup({
   return (
     <View style={styles.lockupRow}>
       <LendLogEmblem size={iconSize} withTile greenColor={accentColor} />
-      <Text
-        style={[
-          styles.wordmark,
-          { color: textColor, fontSize },
-          fontsReady ? { fontFamily: "Inter_700Bold" } : { fontWeight: "700" },
-        ]}
-      >
-        Lend<Text style={{ color: accentColor }}>Log</Text>
-      </Text>
+      <LendLogWordmark
+        textColor={textColor}
+        accentColor={accentColor}
+        fontSize={fontSize}
+        fontsReady={fontsReady}
+      />
     </View>
   );
 }
@@ -100,10 +129,7 @@ const styles = StyleSheet.create({
   lockupRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 9,
+    gap: LENDLOG_LOCKUP_GAP,
   },
-  wordmark: {
-    letterSpacing: -0.4,
-    includeFontPadding: false,
-  },
+  wordmark: LENDLOG_WORDMARK_STYLE,
 });

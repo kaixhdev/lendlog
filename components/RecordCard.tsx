@@ -1,7 +1,8 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import React, { useEffect, useRef } from "react";
-import { Animated, Pressable, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import React, { memo } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import Animated, { ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useColors } from "@/hooks/useColors";
 import { formatAmount } from "@/lib/format";
 import { isRecordOverdue } from "@/lib/ledger";
@@ -18,7 +19,7 @@ interface Props {
 
 const fmt = (n: number, currency: string) => formatAmount(n, currency, false);
 
-function ActionBtn({
+const ActionBtn = memo(function ActionBtn({
   icon,
   label,
   color,
@@ -29,136 +30,149 @@ function ActionBtn({
   color: string;
   onPress: () => void;
 }) {
-  const pressAnim = useRef(new Animated.Value(1)).current;
+  const press = useSharedValue(1);
 
-  const tapFade = () => {
-    try {
-      Animated.sequence([
-        Animated.timing(pressAnim, { toValue: 0.45, duration: 60, useNativeDriver: true }),
-        Animated.timing(pressAnim, { toValue: 1, duration: 120, useNativeDriver: true }),
-      ]).start();
-    } catch {}
-  };
+  const animStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: press.value }],
+    opacity: 0.55 + 0.45 * press.value,
+  }));
 
   return (
-    <TouchableOpacity
-      activeOpacity={1}
+    <Pressable
       hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-      style={[styles.actionBtn, { backgroundColor: color + "15", borderColor: color + "30" }]}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPressIn={() => {
+        press.value = withTiming(0.92, { duration: 60, reduceMotion: ReduceMotion.System });
+      }}
+      onPressOut={() => {
+        press.value = withTiming(1, { duration: 110, reduceMotion: ReduceMotion.System });
+      }}
       onPress={() => {
-        tapFade();
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         onPress();
       }}
     >
-      <Animated.View style={[styles.actionBtnInner, { opacity: pressAnim }]}>
+      <Animated.View
+        style={[
+          styles.actionBtn,
+          styles.actionBtnInner,
+          { backgroundColor: color + "15", borderColor: color + "30" },
+          animStyle,
+        ]}
+      >
         <Feather name={icon} size={13} color={color} />
         <Text style={[styles.actionText, { color, fontFamily: "Inter_600SemiBold" }]}>{label}</Text>
       </Animated.View>
-    </TouchableOpacity>
+    </Pressable>
   );
-}
+});
 
-export function RecordCard({ record, currency, onSettle, onEdit, onPay, onDelete }: Props) {
+export const RecordCard = memo(function RecordCard({ record, currency, onSettle, onEdit, onPay, onDelete }: Props) {
   const c = useColors();
-  const fadeAnim = useRef(new Animated.Value(0)).current;
   const accentColor = record.type === "lent" ? c.primary : c.danger;
   const remaining = record.amount - record.paid_amount;
   const progressPct = record.amount > 0 ? Math.min(record.paid_amount / record.amount, 1) : 0;
   const overdue = isRecordOverdue(record);
 
-  useEffect(() => {
-    try {
-      Animated.timing(fadeAnim, { toValue: 1, duration: 180, useNativeDriver: true }).start();
-    } catch {}
-  }, []);
-
   return (
-    <Animated.View style={{ opacity: fadeAnim }}>
-      <Pressable style={({ pressed }) => ({ opacity: pressed ? 0.92 : 1 })}>
-        <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
-          <View style={[styles.accent, { backgroundColor: accentColor }]} />
-          <View style={styles.body}>
-            <View style={styles.topRow}>
-              <View style={styles.nameRow}>
-                <Text style={[styles.name, { color: c.text, fontFamily: "Inter_600SemiBold" }]} numberOfLines={1}>{record.name}</Text>
-                {record.settled && (
-                  <View style={[styles.badge, { backgroundColor: c.primary + "22", borderColor: c.primary + "44" }]}>
-                    <Text style={[styles.badgeText, { color: c.primary, fontFamily: "Inter_600SemiBold" }]}>SETTLED</Text>
-                  </View>
-                )}
-                {!record.settled && record.due_date ? (
-                  <View
+    <Pressable
+      style={({ pressed }) => ({ opacity: pressed ? 0.92 : 1 })}
+      onPress={() => {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        onEdit(record);
+      }}
+      accessibilityRole="button"
+      accessibilityLabel={`${record.name}, ${record.type === "lent" ? "lent" : "borrowed"} ${fmt(record.amount, currency)}. Tap to edit`}
+    >
+      <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
+        <View style={[styles.accent, { backgroundColor: accentColor }]} />
+        <View style={styles.body}>
+          <View style={styles.topRow}>
+            <View style={styles.nameRow}>
+              <Text style={[styles.name, { color: c.text, fontFamily: "Inter_600SemiBold" }]} numberOfLines={1}>{record.name}</Text>
+              {record.settled && (
+                <View style={[styles.badge, { backgroundColor: c.primary + "22", borderColor: c.primary + "44" }]}>
+                  <Text style={[styles.badgeText, { color: c.primary, fontFamily: "Inter_600SemiBold" }]}>SETTLED</Text>
+                </View>
+              )}
+              {!record.settled && record.due_date ? (
+                <View
+                  style={[
+                    styles.badge,
+                    {
+                      backgroundColor: (overdue ? c.danger : c.orange) + "22",
+                      borderColor: (overdue ? c.danger : c.orange) + "44",
+                    },
+                  ]}
+                >
+                  <Text
                     style={[
-                      styles.badge,
-                      {
-                        backgroundColor: (overdue ? c.danger : c.orange) + "22",
-                        borderColor: (overdue ? c.danger : c.orange) + "44",
-                      },
+                      styles.badgeText,
+                      { color: overdue ? c.danger : c.orange, fontFamily: "Inter_600SemiBold" },
                     ]}
                   >
-                    <Text
-                      style={[
-                        styles.badgeText,
-                        { color: overdue ? c.danger : c.orange, fontFamily: "Inter_600SemiBold" },
-                      ]}
-                    >
-                      {overdue ? `OVERDUE ${record.due_date}` : `Due ${record.due_date}`}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-              <Text style={[styles.amount, { color: accentColor, fontFamily: "Inter_700Bold" }]}>{fmt(record.amount, currency)}</Text>
+                    {overdue ? `OVERDUE ${record.due_date}` : `Due ${record.due_date}`}
+                  </Text>
+                </View>
+              ) : null}
             </View>
+            <Text
+              style={[styles.amount, { color: accentColor, fontFamily: "Inter_700Bold" }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+            >
+              {fmt(record.amount, currency)}
+            </Text>
+          </View>
 
-            <View style={styles.metaRow}>
-              <View style={[styles.typeTag, { backgroundColor: accentColor + "20" }]}>
-                <Text style={[styles.typeText, { color: accentColor, fontFamily: "Inter_600SemiBold" }]}>
-                  {record.type === "lent" ? "I LENT" : "I BORROWED"}
+          <View style={styles.metaRow}>
+            <View style={[styles.typeTag, { backgroundColor: accentColor + "20" }]}>
+              <Text style={[styles.typeText, { color: accentColor, fontFamily: "Inter_600SemiBold" }]}>
+                {record.type === "lent" ? "I LENT" : "I BORROWED"}
+              </Text>
+            </View>
+            <Text style={[styles.date, { color: c.text2, fontFamily: "Inter_400Regular" }]}>{record.date}</Text>
+          </View>
+
+          {record.note ? <Text style={[styles.note, { color: c.text2, fontFamily: "Inter_400Regular" }]} numberOfLines={2}>{record.note}</Text> : null}
+
+          {record.paid_amount > 0 && (
+            <View style={styles.progressSection}>
+              <View style={styles.progressRow}>
+                <Text style={[styles.progressLabel, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
+                  Paid {fmt(record.paid_amount, currency)}
+                </Text>
+                <Text style={[styles.progressLabel, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
+                  Left {fmt(Math.max(0, remaining), currency)}
                 </Text>
               </View>
-              <Text style={[styles.date, { color: c.text2, fontFamily: "Inter_400Regular" }]}>{record.date}</Text>
-            </View>
-
-            {record.note ? <Text style={[styles.note, { color: c.text2, fontFamily: "Inter_400Regular" }]} numberOfLines={2}>{record.note}</Text> : null}
-
-            {record.paid_amount > 0 && (
-              <View style={styles.progressSection}>
-                <View style={styles.progressRow}>
-                  <Text style={[styles.progressLabel, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
-                    Paid {fmt(record.paid_amount, currency)}
-                  </Text>
-                  <Text style={[styles.progressLabel, { color: c.text3, fontFamily: "Inter_400Regular" }]}>
-                    Left {fmt(Math.max(0, remaining), currency)}
-                  </Text>
-                </View>
-                <View style={[styles.progressBar, { backgroundColor: c.border }]}>
-                  <View style={[styles.progressFill, { backgroundColor: accentColor, width: `${progressPct * 100}%` }]} />
-                </View>
+              <View style={[styles.progressBar, { backgroundColor: c.border }]}>
+                <View style={[styles.progressFill, { backgroundColor: accentColor, width: `${progressPct * 100}%` }]} />
               </View>
-            )}
-
-            <View style={styles.actions}>
-              <ActionBtn
-                icon={record.settled ? "rotate-ccw" : "check"}
-                label={record.settled ? "Unsettle" : "Settle"}
-                color={c.primary}
-                onPress={() => onSettle(record.id)}
-              />
-              {!record.settled && (
-                <ActionBtn icon="plus" label="Pay" color={c.blue} onPress={() => onPay(record)} />
-              )}
-              <ActionBtn icon="edit-2" label="Edit" color={c.orange} onPress={() => onEdit(record)} />
-              {onDelete && (
-                <ActionBtn icon="trash-2" label="Delete" color={c.danger} onPress={() => onDelete(record.id)} />
-              )}
             </View>
+          )}
+
+          <View style={styles.actions}>
+            <ActionBtn
+              icon={record.settled ? "rotate-ccw" : "check"}
+              label={record.settled ? "Unsettle" : "Settle"}
+              color={c.primary}
+              onPress={() => onSettle(record.id)}
+            />
+            {!record.settled && (
+              <ActionBtn icon="plus" label="Pay" color={c.blue} onPress={() => onPay(record)} />
+            )}
+            <ActionBtn icon="edit-2" label="Edit" color={c.orange} onPress={() => onEdit(record)} />
+            {onDelete && (
+              <ActionBtn icon="trash-2" label="Delete" color={c.danger} onPress={() => onDelete(record.id)} />
+            )}
           </View>
         </View>
-      </Pressable>
-    </Animated.View>
+      </View>
+    </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: { flexDirection: "row", borderRadius: 12, borderWidth: 1, marginBottom: 10, overflow: "hidden" },
@@ -167,7 +181,7 @@ const styles = StyleSheet.create({
   topRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" },
   nameRow: { flex: 1, flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap", marginRight: 8 },
   name: { fontSize: 16 },
-  amount: { fontSize: 18 },
+  amount: { fontSize: 18, maxWidth: "46%" },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   typeTag: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 4 },
   typeText: { fontSize: 10, letterSpacing: 0.5 },

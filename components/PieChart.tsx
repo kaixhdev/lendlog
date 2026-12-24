@@ -1,5 +1,6 @@
-import React from "react";
+import React, { memo, useEffect } from "react";
 import { StyleSheet, Text, View } from "react-native";
+import Animated, { Easing, ReduceMotion, useAnimatedProps, useSharedValue, withTiming } from "react-native-reanimated";
 import Svg, { Circle } from "react-native-svg";
 import { useColors } from "@/hooks/useColors";
 import { formatAmount } from "@/lib/format";
@@ -15,7 +16,60 @@ const STROKE = 18;
 const RADIUS = (SIZE - STROKE) / 2;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
-export function PieChart({ lent, borrowed, currency }: Props) {
+const AnimatedCircle = (() => {
+  try {
+    return typeof Circle === "function" || (typeof Circle === "object" && Circle !== null)
+      ? Animated.createAnimatedComponent(Circle)
+      : null;
+  } catch {
+    return null;
+  }
+})();
+
+const AnimatedArc = memo(function AnimatedArc({ lentArc, color }: { lentArc: number; color: string }) {
+  const arcLength = useSharedValue(0);
+
+  useEffect(() => {
+    arcLength.value = withTiming(lentArc, {
+      duration: 420,
+      easing: Easing.out(Easing.cubic),
+      reduceMotion: ReduceMotion.System,
+    });
+  }, [lentArc, arcLength]);
+
+  const animatedProps = useAnimatedProps(() => ({
+    strokeDashoffset: CIRCUMFERENCE - arcLength.value,
+  }));
+
+  if (!AnimatedCircle) {
+    return (
+      <Circle
+        cx={SIZE / 2}
+        cy={SIZE / 2}
+        r={RADIUS}
+        stroke={color}
+        strokeWidth={STROKE}
+        strokeDasharray={`${lentArc} ${CIRCUMFERENCE}`}
+        fill="none"
+      />
+    );
+  }
+
+  return (
+    <AnimatedCircle
+      cx={SIZE / 2}
+      cy={SIZE / 2}
+      r={RADIUS}
+      stroke={color}
+      strokeWidth={STROKE}
+      strokeDasharray={`${CIRCUMFERENCE} ${CIRCUMFERENCE}`}
+      animatedProps={animatedProps}
+      fill="none"
+    />
+  );
+});
+
+export const PieChart = memo(function PieChart({ lent, borrowed, currency }: Props) {
   const c = useColors();
   const total = lent + borrowed;
   const lentPct = total > 0 ? Math.round((lent / total) * 100) : 50;
@@ -42,17 +96,7 @@ export function PieChart({ lent, borrowed, currency }: Props) {
                   strokeWidth={STROKE}
                   fill="none"
                 />
-                {lentArc > 0 && (
-                  <Circle
-                    cx={SIZE / 2}
-                    cy={SIZE / 2}
-                    r={RADIUS}
-                    stroke={c.primary}
-                    strokeWidth={STROKE}
-                    strokeDasharray={`${lentArc} ${CIRCUMFERENCE}`}
-                    fill="none"
-                  />
-                )}
+                {lentArc > 0 && <AnimatedArc key={c.primary} lentArc={lentArc} color={c.primary} />}
               </Svg>
               <View style={styles.svgCenter} pointerEvents="none">
                 <Text style={[styles.centerPct, { color: c.text, fontFamily: "Inter_700Bold" }]}>{lentPct}%</Text>
@@ -82,7 +126,7 @@ export function PieChart({ lent, borrowed, currency }: Props) {
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: { borderRadius: 16, borderWidth: 1, padding: 16, gap: 16 },

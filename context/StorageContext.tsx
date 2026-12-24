@@ -119,12 +119,22 @@ export function StorageProvider({ children }: { children: React.ReactNode }) {
     }
   }, [themePreference, themeLoaded, loading, hasCompletedOnboarding, enqueueWrite]);
 
-  // Sync local due-date notification reminders whenever records or currency change
+  const reminderSignature = useMemo(() => {
+    const dueParts = records
+      .filter((r) => !r.settled && r.due_date)
+      .map((r) => `${r.id}|${r.name}|${r.type}|${r.amount}|${r.paid_amount}|${r.due_date}`)
+      .sort();
+    return `${settings.currency}::${dueParts.join(";")}`;
+  }, [records, settings.currency]);
+  const lastReminderSigRef = useRef<string | null>(null);
+
+  // Sync local due-date notification reminders only when currency or unsettled due-date records change
   useEffect(() => {
-    if (!loading) {
+    if (!loading && lastReminderSigRef.current !== reminderSignature) {
+      lastReminderSigRef.current = reminderSignature;
       syncDueReminders(records, settings.currency).catch(() => {});
     }
-  }, [records, settings.currency, loading]);
+  }, [reminderSignature, records, settings.currency, loading]);
 
   const mutateRecords = useCallback(
     (updater: (current: Record[]) => Record[]) =>
@@ -137,39 +147,66 @@ export function StorageProvider({ children }: { children: React.ReactNode }) {
     [enqueueWrite],
   );
 
-  const createRecord = (
-    name: string,
-    amount: number,
-    type: "lent" | "borrowed",
-    note: string,
-    date: string,
-    dueDate: string,
-  ) =>
-    mutateRecords((curr) => [createRecordObj(name, amount, type, note, date, dueDate), ...curr]);
+  const createRecord = useCallback(
+    (
+      name: string,
+      amount: number,
+      type: "lent" | "borrowed",
+      note: string,
+      date: string,
+      dueDate: string,
+    ) =>
+      mutateRecords((curr) => [createRecordObj(name, amount, type, note, date, dueDate), ...curr]),
+    [mutateRecords],
+  );
 
-  const updateRecord = (id: string, data: Partial<Record>) =>
-    mutateRecords((curr) => updateRecordInList(curr, id, data));
+  const updateRecord = useCallback(
+    (id: string, data: Partial<Record>) =>
+      mutateRecords((curr) => updateRecordInList(curr, id, data)),
+    [mutateRecords],
+  );
 
-  const deleteRecord = (id: string) =>
-    mutateRecords((curr) => curr.filter((r) => r.id !== id));
+  const deleteRecord = useCallback(
+    (id: string) =>
+      mutateRecords((curr) => curr.filter((r) => r.id !== id)),
+    [mutateRecords],
+  );
 
-  const markSettled = (id: string) =>
-    mutateRecords((curr) => markSettledInList(curr, id));
+  const markSettled = useCallback(
+    (id: string) =>
+      mutateRecords((curr) => markSettledInList(curr, id)),
+    [mutateRecords],
+  );
 
-  const settleAllFor = (name: string) =>
-    mutateRecords((curr) => settleAllForInList(curr, name));
+  const settleAllFor = useCallback(
+    (name: string) =>
+      mutateRecords((curr) => settleAllForInList(curr, name)),
+    [mutateRecords],
+  );
 
-  const deleteAllFor = (name: string) =>
-    mutateRecords((curr) => curr.filter((r) => r.name.toLowerCase() !== name.toLowerCase()));
+  const deleteAllFor = useCallback(
+    (name: string) =>
+      mutateRecords((curr) => curr.filter((r) => r.name.toLowerCase() !== name.toLowerCase())),
+    [mutateRecords],
+  );
 
-  const renamePerson = (oldName: string, newName: string) =>
-    mutateRecords((curr) => renamePersonInList(curr, oldName, newName));
+  const renamePerson = useCallback(
+    (oldName: string, newName: string) =>
+      mutateRecords((curr) => renamePersonInList(curr, oldName, newName)),
+    [mutateRecords],
+  );
 
-  const addPayment = (recordId: string, amount: number, note: string, date: string) =>
-    mutateRecords((curr) => addPaymentToList(curr, recordId, amount, note, date));
+  const addPayment = useCallback(
+    (recordId: string, amount: number, note: string, date: string) =>
+      mutateRecords((curr) => addPaymentToList(curr, recordId, amount, note, date)),
+    [mutateRecords],
+  );
 
-  const deletePayment = (recordId: string, paymentId: string) =>
-    mutateRecords((curr) => deletePaymentFromList(curr, recordId, paymentId));
+  const deletePayment = useCallback(
+    (recordId: string, paymentId: string) =>
+      mutateRecords((curr) => deletePaymentFromList(curr, recordId, paymentId)),
+    [mutateRecords],
+  );
 
   const getFilteredRecords = useCallback(
     (filter: FilterType, search: string, sort: SortType, person?: string): Record[] =>
@@ -196,50 +233,56 @@ export function StorageProvider({ children }: { children: React.ReactNode }) {
     [enqueueWrite],
   );
 
-  const clearAllRecords = () => mutateRecords(() => []);
+  const clearAllRecords = useCallback(() => mutateRecords(() => []), [mutateRecords]);
 
-  const restoreData = async (newRecords: Record[], newSettings: Partial<AppSettings>) => {
-    if (!Array.isArray(newRecords)) return;
-    const sanitized = sanitizeRestoredRecords(newRecords);
-    const safeSettings = sanitizeRestoredSettings(newSettings);
-    await enqueueWrite(async () => {
-      const updatedSettings = { ...settingsRef.current, ...safeSettings };
-      await Promise.all([
-        AsyncStorage.setItem(RECORDS_KEY, JSON.stringify(sanitized)),
-        AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(updatedSettings)),
-        AsyncStorage.setItem(ONBOARDING_KEY, "true"),
-      ]);
-      recordsRef.current = sanitized;
-      settingsRef.current = updatedSettings;
-      setRecords(sanitized);
-      setSettings(updatedSettings);
-      setHasCompletedOnboarding(true);
-    });
-    if (safeSettings.theme) {
-      await setThemePreference(safeSettings.theme);
-    }
-  };
+  const restoreData = useCallback(
+    async (newRecords: Record[], newSettings: Partial<AppSettings>) => {
+      if (!Array.isArray(newRecords)) return;
+      const sanitized = sanitizeRestoredRecords(newRecords);
+      const safeSettings = sanitizeRestoredSettings(newSettings);
+      await enqueueWrite(async () => {
+        const updatedSettings = { ...settingsRef.current, ...safeSettings };
+        await Promise.all([
+          AsyncStorage.setItem(RECORDS_KEY, JSON.stringify(sanitized)),
+          AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(updatedSettings)),
+          AsyncStorage.setItem(ONBOARDING_KEY, "true"),
+        ]);
+        recordsRef.current = sanitized;
+        settingsRef.current = updatedSettings;
+        setRecords(sanitized);
+        setSettings(updatedSettings);
+        setHasCompletedOnboarding(true);
+      });
+      if (safeSettings.theme) {
+        await setThemePreference(safeSettings.theme);
+      }
+    },
+    [enqueueWrite, setThemePreference],
+  );
 
-  const completeOnboarding = async (prefs?: {
-    profileName?: string;
-    currency?: string;
-    theme?: "system" | "dark" | "light";
-    profilePhoto?: string;
-  }) => {
-    const { updatedSettings, onboardingFlag } = completeOnboardingState(settingsRef.current, prefs);
-    await enqueueWrite(async () => {
-      await Promise.all([
-        AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(updatedSettings)),
-        AsyncStorage.setItem(ONBOARDING_KEY, onboardingFlag),
-      ]);
-      settingsRef.current = updatedSettings;
-      setSettings(updatedSettings);
-      setHasCompletedOnboarding(true);
-    });
-    if (prefs?.theme) {
-      await setThemePreference(prefs.theme);
-    }
-  };
+  const completeOnboarding = useCallback(
+    async (prefs?: {
+      profileName?: string;
+      currency?: string;
+      theme?: "system" | "dark" | "light";
+      profilePhoto?: string;
+    }) => {
+      const { updatedSettings, onboardingFlag } = completeOnboardingState(settingsRef.current, prefs);
+      await enqueueWrite(async () => {
+        await Promise.all([
+          AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(updatedSettings)),
+          AsyncStorage.setItem(ONBOARDING_KEY, onboardingFlag),
+        ]);
+        settingsRef.current = updatedSettings;
+        setSettings(updatedSettings);
+        setHasCompletedOnboarding(true);
+      });
+      if (prefs?.theme) {
+        await setThemePreference(prefs.theme);
+      }
+    },
+    [enqueueWrite, setThemePreference],
+  );
 
   const skipOnboarding = useCallback(() => {
     if (skipInFlightRef.current) return skipInFlightRef.current;
@@ -268,34 +311,61 @@ export function StorageProvider({ children }: { children: React.ReactNode }) {
 
   const refresh = loadData;
 
+  const value = useMemo(
+    () => ({
+      records,
+      settings,
+      loading,
+      hasCompletedOnboarding,
+      completeOnboarding,
+      skipOnboarding,
+      createRecord,
+      updateRecord,
+      deleteRecord,
+      markSettled,
+      settleAllFor,
+      deleteAllFor,
+      renamePerson,
+      addPayment,
+      deletePayment,
+      getFilteredRecords,
+      getPeople,
+      getSummary,
+      getMonthlyData,
+      saveSettings,
+      clearAllRecords,
+      restoreData,
+      refresh,
+    }),
+    [
+      records,
+      settings,
+      loading,
+      hasCompletedOnboarding,
+      completeOnboarding,
+      skipOnboarding,
+      createRecord,
+      updateRecord,
+      deleteRecord,
+      markSettled,
+      settleAllFor,
+      deleteAllFor,
+      renamePerson,
+      addPayment,
+      deletePayment,
+      getFilteredRecords,
+      getPeople,
+      getSummary,
+      getMonthlyData,
+      saveSettings,
+      clearAllRecords,
+      restoreData,
+      refresh,
+    ],
+  );
+
   return (
-    <StorageContext.Provider
-      value={{
-        records,
-        settings,
-        loading,
-        hasCompletedOnboarding,
-        completeOnboarding,
-        skipOnboarding,
-        createRecord,
-        updateRecord,
-        deleteRecord,
-        markSettled,
-        settleAllFor,
-        deleteAllFor,
-        renamePerson,
-        addPayment,
-        deletePayment,
-        getFilteredRecords,
-        getPeople,
-        getSummary,
-        getMonthlyData,
-        saveSettings,
-        clearAllRecords,
-        restoreData,
-        refresh,
-      }}
-    >
+    <StorageContext.Provider value={value}>
       {children}
     </StorageContext.Provider>
   );

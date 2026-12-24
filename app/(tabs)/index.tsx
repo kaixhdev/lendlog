@@ -1,17 +1,20 @@
 import { Feather } from "@expo/vector-icons";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Modal, Platform, Pressable, RefreshControl, ScrollView,
+  BackHandler, Platform, Pressable, RefreshControl, ScrollView,
   StyleSheet, TouchableOpacity, View, Text,
 } from "react-native";
+import Animated, {
+  Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AddRecordModal } from "@/components/AddRecordModal";
 import { LendLogBrandLockup } from "@/components/BrandLogo";
-import { FadeInView } from "@/components/FadeInView";
 import { RecordCard } from "@/components/RecordCard";
 import { StatCard } from "@/components/StatCard";
 import { UpdateModal } from "@/components/UpdateModal";
@@ -19,8 +22,15 @@ import { useLaunchSplash } from "@/context/LaunchSplashContext";
 import { useStorage } from "@/context/StorageContext";
 import { useColors } from "@/hooks/useColors";
 import { resolveProfilePhotoSource } from "@/lib/branding";
+import { showNotice } from "@/lib/confirm";
 import { formatAmount } from "@/lib/format";
-import { GITHUB_LATEST_RELEASE_API, parseLatestRelease, type ReleaseInfo } from "@/lib/updateCheck";
+import {
+  GITHUB_LATEST_RELEASE_API,
+  parseLatestRelease,
+  shouldCheckForUpdates,
+  UPDATE_CHECK_LAST_TS_KEY,
+  type ReleaseInfo,
+} from "@/lib/updateCheck";
 import type { Record } from "@/types";
 import pkg from "../../package.json";
 
@@ -62,12 +72,23 @@ export default function HomeScreen() {
     if (loading || !hasCompletedOnboarding) return;
     let cancelled = false;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    fetch(GITHUB_LATEST_RELEASE_API, {
-      headers: { Accept: "application/vnd.github+json" },
-      signal: controller.signal,
-    })
-      .then((res) => (res.ok ? res.json() : null))
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    AsyncStorage.getItem(UPDATE_CHECK_LAST_TS_KEY)
+      .then((raw) => {
+        const lastTs = raw ? Number(raw) : null;
+        if (cancelled || !shouldCheckForUpdates(lastTs)) return null;
+        timer = setTimeout(() => controller.abort(), 5000);
+        return fetch(GITHUB_LATEST_RELEASE_API, {
+          headers: { Accept: "application/vnd.github+json" },
+          signal: controller.signal,
+        });
+      })
+      .then((res) => {
+        if (!res) return null;
+        AsyncStorage.setItem(UPDATE_CHECK_LAST_TS_KEY, String(Date.now())).catch(() => {});
+        return res.ok ? res.json() : null;
+      })
       .then((json) => {
         if (cancelled || !json) return;
         const rel = parseLatestRelease(json, currentVersion);
@@ -77,10 +98,13 @@ export default function HomeScreen() {
         }
       })
       .catch(() => {})
-      .finally(() => clearTimeout(timer));
+      .finally(() => {
+        if (timer) clearTimeout(timer);
+      });
+
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       controller.abort();
     };
   }, [loading, hasCompletedOnboarding, currentVersion]);
@@ -88,9 +112,47 @@ export default function HomeScreen() {
   const summary = getSummary();
   const currency = settings.currency;
   const profileImgSource = resolveProfilePhotoSource(settings.profilePhoto);
-  const recentRecords = getFilteredRecords("all", "", "newest").slice(0, 5);
+  const recentRecords = useMemo(
+    () => getFilteredRecords("all", "", "newest").slice(0, 5),
+    [getFilteredRecords],
+  );
   const { splashActive, registerHeaderTarget } = useLaunchSplash();
   const brandRef = useRef<View>(null);
+
+  const fabProgress = useSharedValue(0);
+
+  useEffect(() => {
+    fabProgress.value = withTiming(showFabMenu ? 1 : 0, {
+      duration: 180,
+      easing: Easing.out(Easing.cubic),
+      reduceMotion: ReduceMotion.System,
+    });
+  }, [showFabMenu, fabProgress]);
+
+  useEffect(() => {
+    if (!showFabMenu) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setShowFabMenu(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [showFabMenu]);
+
+  const fabBackdropStyle = useAnimatedStyle(() => ({
+    opacity: fabProgress.value,
+  }));
+
+  const fabMenuStyle = useAnimatedStyle(() => ({
+    opacity: fabProgress.value,
+    transform: [
+      { translateY: (1 - fabProgress.value) * 18 },
+      { scale: 0.94 + 0.06 * fabProgress.value },
+    ],
+  }));
+
+  const fabIconStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${fabProgress.value * 45}deg` }],
+  }));
 
   const reportBrandTarget = useCallback(() => {
     if (loading || !hasCompletedOnboarding) return;
@@ -101,7 +163,7 @@ export default function HomeScreen() {
         }
       });
     });
-  }, [loading, hasCompletedOnboarding, registerHeaderTarget]);
+  }, [loading, hasCompletedOnboarding, insets.top, registerHeaderTarget]);
 
   useEffect(() => {
     reportBrandTarget();
@@ -109,42 +171,53 @@ export default function HomeScreen() {
 
   const topPad = Platform.OS === "web" ? 67 : insets.top;
 
-  const onRefresh = async () => {
+  const onRefresh = useCallback(async () => {
     setRefreshing(true);
     await refresh();
     setRefreshing(false);
-  };
+  }, [refresh]);
 
-  const openAdd = (type: "lent" | "borrowed") => {
+  const openAdd = useCallback((type: "lent" | "borrowed") => {
     setShowFabMenu(false);
     setEditRecord(null);
+    setOpenPayment(false);
     setModalType(type);
     setShowModal(true);
-  };
+  }, []);
 
-  const openEdit = (record: Record) => {
+  const openEdit = useCallback((record: Record) => {
     setEditRecord(record);
     setOpenPayment(false);
     setModalType(record.type);
     setShowModal(true);
-  };
+  }, []);
 
-  const openPay = (record: Record) => {
+  const openPay = useCallback((record: Record) => {
     setEditRecord(record);
     setOpenPayment(true);
     setModalType(record.type);
     setShowModal(true);
-  };
+  }, []);
+
+  const handleSettle = useCallback(async (id: string) => {
+    try {
+      await markSettled(id);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch {
+      showNotice("Error", "Could not update record status.");
+    }
+  }, [markSettled]);
 
   const netColor = summary.netBalance > 0 ? c.primary : summary.netBalance < 0 ? c.danger : c.text2;
   const netLabel = summary.netBalance > 0 ? "People owe you money" : summary.netBalance < 0 ? "You owe money" : "All settled";
+  const profileInitial = (settings.profileName.trim() || "L").charAt(0).toUpperCase();
 
   if (loading || !hasCompletedOnboarding) {
     return null;
   }
 
   return (
-    <FadeInView style={{ backgroundColor: c.background }}>
+    <View style={[styles.container, { backgroundColor: c.background }]}>
       <ScrollView
         contentContainerStyle={[styles.content, { paddingTop: topPad + 10 }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={c.primary} />}
@@ -178,7 +251,7 @@ export default function HomeScreen() {
               <Image source={profileImgSource} style={styles.profileImg} contentFit="cover" />
             ) : (
               <Text style={[styles.profileInitial, { color: c.primary, fontFamily: "Inter_700Bold" }]}>
-                {settings.profileName.charAt(0).toUpperCase()}
+                {profileInitial}
               </Text>
             )}
           </TouchableOpacity>
@@ -187,7 +260,11 @@ export default function HomeScreen() {
         {/* Hero Balance Card */}
         <View style={[styles.heroCard, { backgroundColor: c.greenCard, borderColor: c.border }]}>
           <Text style={[styles.heroLabel, { color: c.primary, fontFamily: "Inter_600SemiBold" }]}>NET BALANCE</Text>
-          <Text style={[styles.heroAmount, { color: netColor, fontFamily: "Inter_700Bold" }]}>
+          <Text
+            style={[styles.heroAmount, { color: netColor, fontFamily: "Inter_700Bold" }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
             {summary.netBalance === 0 ? fmt(0, currency) : (summary.netBalance > 0 ? "+" : "-") + fmt(summary.netBalance, currency)}
           </Text>
           <Text style={[styles.heroSub, { color: c.text2, fontFamily: "Inter_400Regular" }]}>{netLabel}</Text>
@@ -285,7 +362,7 @@ export default function HomeScreen() {
               key={r.id}
               record={r}
               currency={currency}
-              onSettle={async (id) => { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success); await markSettled(id); }}
+              onSettle={handleSettle}
               onEdit={openEdit}
               onPay={openPay}
             />
@@ -302,34 +379,50 @@ export default function HomeScreen() {
           </TouchableOpacity>
         )}
 
-        <View style={{ height: Platform.OS === "web" ? 100 : insets.bottom + 90 }} />
+        <View style={{ height: 90 }} />
       </ScrollView>
+
+      {/* In-Tree Speed-Dial Overlay */}
+      <Animated.View
+        pointerEvents={showFabMenu ? "auto" : "none"}
+        accessibilityElementsHidden={!showFabMenu}
+        importantForAccessibility={showFabMenu ? "auto" : "no-hide-descendants"}
+        style={[styles.fabOverlay, fabBackdropStyle]}
+      >
+        <Pressable style={StyleSheet.absoluteFill} onPress={() => setShowFabMenu(false)} />
+        <Animated.View
+          style={[
+            styles.fabMenu,
+            {
+              backgroundColor: c.card,
+              borderColor: c.border,
+              bottom: Platform.OS === "web" ? 100 : 88,
+            },
+            fabMenuStyle,
+          ]}
+        >
+          <TouchableOpacity style={[styles.fabMenuBtn, { backgroundColor: c.primary }]} onPress={() => openAdd("lent")}>
+            <Feather name="arrow-up-right" size={18} color={c.primaryForeground} />
+            <Text style={[styles.fabMenuText, { color: c.primaryForeground, fontFamily: "Inter_700Bold" }]}>I Lent Money</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={[styles.fabMenuBtn, { backgroundColor: c.danger }]} onPress={() => openAdd("borrowed")}>
+            <Feather name="arrow-down-left" size={18} color="#fff" />
+            <Text style={[styles.fabMenuText, { color: "#fff", fontFamily: "Inter_700Bold" }]}>I Borrowed Money</Text>
+          </TouchableOpacity>
+        </Animated.View>
+      </Animated.View>
 
       {/* FAB */}
       <TouchableOpacity
-        style={[styles.fab, { backgroundColor: c.primary, bottom: Platform.OS === "web" ? 100 : insets.bottom + 80 }]}
-        onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); setShowFabMenu(true); }}
+        style={[styles.fab, { backgroundColor: c.primary, bottom: Platform.OS === "web" ? 32 : 20 }]}
+        onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); setShowFabMenu((v) => !v); }}
         accessibilityRole="button"
-        accessibilityLabel="Add lending or borrowing record"
+        accessibilityLabel={showFabMenu ? "Close add record menu" : "Add lending or borrowing record"}
       >
-        <Feather name="plus" size={26} color={c.primaryForeground} />
+        <Animated.View style={fabIconStyle}>
+          <Feather name="plus" size={26} color={c.primaryForeground} />
+        </Animated.View>
       </TouchableOpacity>
-
-      {/* FAB Menu Modal */}
-      <Modal visible={showFabMenu} transparent animationType="fade" onRequestClose={() => setShowFabMenu(false)}>
-        <Pressable style={styles.fabOverlay} onPress={() => setShowFabMenu(false)}>
-          <View style={[styles.fabMenu, { backgroundColor: c.card, borderColor: c.border, bottom: Platform.OS === "web" ? 160 : insets.bottom + 140 }]}>
-            <TouchableOpacity style={[styles.fabMenuBtn, { backgroundColor: c.primary }]} onPress={() => openAdd("lent")}>
-              <Feather name="arrow-up-right" size={18} color={c.primaryForeground} />
-              <Text style={[styles.fabMenuText, { color: c.primaryForeground, fontFamily: "Inter_700Bold" }]}>I Lent Money</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={[styles.fabMenuBtn, { backgroundColor: c.danger }]} onPress={() => openAdd("borrowed")}>
-              <Feather name="arrow-down-left" size={18} color="#fff" />
-              <Text style={[styles.fabMenuText, { color: "#fff", fontFamily: "Inter_700Bold" }]}>I Borrowed Money</Text>
-            </TouchableOpacity>
-          </View>
-        </Pressable>
-      </Modal>
 
       <AddRecordModal
         visible={showModal}
@@ -345,7 +438,7 @@ export default function HomeScreen() {
         release={updateRelease}
         onDismiss={() => setShowUpdateModal(false)}
       />
-    </FadeInView>
+    </View>
   );
 }
 
@@ -358,7 +451,7 @@ const styles = StyleSheet.create({
   profileInitial: { fontSize: 17 },
   heroCard: { borderRadius: 20, borderWidth: 1, padding: 24, gap: 6, alignItems: "center" },
   heroLabel: { fontSize: 12, letterSpacing: 1 },
-  heroAmount: { fontSize: 48 },
+  heroAmount: { fontSize: 48, maxWidth: "100%" },
   heroSub: { fontSize: 14 },
   heroDivider: { width: "100%", height: 1, marginVertical: 8 },
   heroFooter: { flexDirection: "row", justifyContent: "space-between", width: "100%" },
@@ -375,11 +468,11 @@ const styles = StyleSheet.create({
   emptyText: { fontSize: 13, textAlign: "center" },
   seeAllBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 14, borderRadius: 12, borderWidth: 1 },
   seeAllText: { fontSize: 15 },
-  fab: { position: "absolute", right: 20, width: 58, height: 58, borderRadius: 29, alignItems: "center", justifyContent: "center", shadowColor: "#000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 8 },
-  fabOverlay: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.45)" },
+  fab: { position: "absolute", right: 20, width: 58, height: 58, borderRadius: 29, alignItems: "center", justifyContent: "center", shadowColor: "#000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 12, zIndex: 21 },
+  fabOverlay: { ...StyleSheet.absoluteFillObject, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.45)", zIndex: 20, elevation: 10 },
   overdueBanner: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 14, borderWidth: 1 },
   overdueText: { flex: 1, fontSize: 13 },
-  fabMenu: { position: "absolute", right: 20, left: 20, borderRadius: 20, borderWidth: 1, padding: 16, gap: 10 },
+  fabMenu: { position: "absolute", right: 20, left: 20, borderRadius: 20, borderWidth: 1, padding: 16, gap: 10, zIndex: 20, elevation: 10 },
   fabMenuBtn: { flexDirection: "row", alignItems: "center", gap: 10, padding: 16, borderRadius: 14 },
   fabMenuText: { fontSize: 16 },
 });

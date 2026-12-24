@@ -3,15 +3,14 @@ import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  KeyboardAvoidingView,
   Platform,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
+import { KeyboardAwareScrollView, KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { LendLogBrandLockup } from "@/components/BrandLogo";
@@ -19,6 +18,7 @@ import { useLaunchSplash } from "@/context/LaunchSplashContext";
 import { useStorage } from "@/context/StorageContext";
 import { ThemePreference, useThemeContext } from "@/context/ThemeContext";
 import { useColors } from "@/hooks/useColors";
+import { showNotice } from "@/lib/confirm";
 import { requestNotificationPermission } from "@/lib/notifications";
 
 const CURRENCY_OPTIONS = [
@@ -52,7 +52,7 @@ export default function OnboardingScreen() {
         }
       });
     });
-  }, [registerHeaderTarget]);
+  }, [insets.top, registerHeaderTarget]);
 
   // Wizard state: 1 to 6
   const rawInitialCurrency = settings.currency || "₹";
@@ -93,9 +93,11 @@ export default function OnboardingScreen() {
     submitLockRef.current = true;
     setIsSubmitting(true);
     try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       await skipOnboarding();
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       router.replace("/(tabs)");
+    } catch {
+      showNotice("Setup failed", "Could not save onboarding defaults. Please try again.");
     } finally {
       submitLockRef.current = false;
       setIsSubmitting(false);
@@ -107,14 +109,16 @@ export default function OnboardingScreen() {
     submitLockRef.current = true;
     setIsSubmitting(true);
     try {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       await requestNotificationPermission();
       await completeOnboarding({
         profileName: profileName.trim() || "Friend",
         currency: effectiveCurrency,
         theme: selectedTheme,
       });
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       router.replace("/(tabs)");
+    } catch {
+      showNotice("Setup failed", "Could not save your preferences. Please try again.");
     } finally {
       submitLockRef.current = false;
       setIsSubmitting(false);
@@ -148,16 +152,15 @@ export default function OnboardingScreen() {
     : insets.bottom + 20;
 
   return (
-    <KeyboardAvoidingView
-      style={[styles.container, { backgroundColor: c.background }]}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-    >
-      <ScrollView
+    <View style={[styles.container, { backgroundColor: c.background }]}>
+      <KeyboardAwareScrollView
         style={styles.scrollView}
         contentContainerStyle={[
           styles.scrollContent,
           { paddingTop: topPadding, paddingBottom: scrollBottomPadding },
         ]}
+        bottomOffset={step === 3 ? 96 : 24}
+        extraKeyboardSpace={16}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
@@ -802,34 +805,39 @@ export default function OnboardingScreen() {
             </View>
           </View>
         )}
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       {/* Floating / Sticky bottom action for Step 3: Select Currency */}
       {step === 3 && hasSelectedCurrency && (
-        <View
-          style={[
-            styles.floatingFooter,
-            {
-              backgroundColor: c.background,
-              borderTopColor: c.border,
-              paddingBottom: stickyBottomPadding,
-            },
-          ]}
+        <KeyboardStickyView
+          style={styles.floatingFooterWrap}
+          offset={{ closed: 0, opened: stickyBottomPadding - 8 }}
         >
-          <TouchableOpacity
-            style={[styles.primaryButton, { backgroundColor: c.primary }]}
-            onPress={handleCurrencyContinue}
-            activeOpacity={0.8}
-            accessibilityLabel="Continue to appearance setup"
+          <View
+            style={[
+              styles.floatingFooter,
+              {
+                backgroundColor: c.background,
+                borderTopColor: c.border,
+                paddingBottom: stickyBottomPadding,
+              },
+            ]}
           >
-            <Text style={[styles.primaryButtonText, { color: c.primaryForeground, fontFamily: "Inter_700Bold" }]}>
-              Continue
-            </Text>
-            <Feather name="arrow-right" size={20} color={c.primaryForeground} />
-          </TouchableOpacity>
-        </View>
+            <TouchableOpacity
+              style={[styles.primaryButton, { backgroundColor: c.primary }]}
+              onPress={handleCurrencyContinue}
+              activeOpacity={0.8}
+              accessibilityLabel="Continue to appearance setup"
+            >
+              <Text style={[styles.primaryButtonText, { color: c.primaryForeground, fontFamily: "Inter_700Bold" }]}>
+                Continue
+              </Text>
+              <Feather name="arrow-right" size={20} color={c.primaryForeground} />
+            </TouchableOpacity>
+          </View>
+        </KeyboardStickyView>
       )}
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -1205,11 +1213,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  floatingFooter: {
+  floatingFooterWrap: {
     position: "absolute",
     left: 0,
     right: 0,
     bottom: 0,
+  },
+  floatingFooter: {
     paddingHorizontal: 20,
     paddingTop: 12,
     borderTopWidth: 1,

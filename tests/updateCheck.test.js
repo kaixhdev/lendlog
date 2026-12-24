@@ -1,6 +1,11 @@
 const { test, describe } = require("node:test");
 const assert = require("node:assert/strict");
-const { isNewerVersion, parseLatestRelease } = require("../lib/updateCheck.ts");
+const {
+  isNewerVersion,
+  parseLatestRelease,
+  shouldCheckForUpdates,
+  UPDATE_CHECK_COOLDOWN_MS,
+} = require("../lib/updateCheck.ts");
 
 describe("LendLog Release Update Check Tests", () => {
   test("isNewerVersion compares semver tags accurately and rejects malformed versions", () => {
@@ -57,5 +62,16 @@ describe("LendLog Release Update Check Tests", () => {
         "https://github.com/kaixhdev/lendlog/releases/latest",
       );
     }
+  });
+
+  test("shouldCheckForUpdates enforces 24h cooldown and handles missing/invalid timestamps", () => {
+    const now = 1_700_000_000_000;
+    assert.strictEqual(shouldCheckForUpdates(null, now), true);
+    assert.strictEqual(shouldCheckForUpdates(undefined, now), true);
+    assert.strictEqual(shouldCheckForUpdates(0, now), true);
+    assert.strictEqual(shouldCheckForUpdates(NaN, now), true);
+    assert.strictEqual(shouldCheckForUpdates(now - UPDATE_CHECK_COOLDOWN_MS + 1000, now), false);
+    assert.strictEqual(shouldCheckForUpdates(now - UPDATE_CHECK_COOLDOWN_MS, now), true);
+    assert.strictEqual(shouldCheckForUpdates(now + 1000, now), true);
   });
 });

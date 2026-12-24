@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { memo, useEffect, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import Animated, { Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useColors } from "@/hooks/useColors";
 import { formatAmount } from "@/lib/format";
 import type { MonthlyData } from "@/types";
@@ -11,7 +12,25 @@ interface Props {
 
 const BAR_HEIGHT = 96;
 
-export function BarChart({ data, currency = "" }: Props) {
+const AnimatedBar = memo(function AnimatedBar({ targetHeight, color }: { targetHeight: number; color: string }) {
+  const height = useSharedValue(0);
+
+  useEffect(() => {
+    height.value = withTiming(targetHeight, {
+      duration: 360,
+      easing: Easing.out(Easing.cubic),
+      reduceMotion: ReduceMotion.System,
+    });
+  }, [targetHeight, height]);
+
+  const animStyle = useAnimatedStyle(() => ({
+    height: height.value,
+  }));
+
+  return <Animated.View style={[styles.bar, { backgroundColor: color }, animStyle]} />;
+});
+
+export const BarChart = memo(function BarChart({ data, currency = "" }: Props) {
   const c = useColors();
   const hasAnyData = data.some((d) => d.lent > 0 || d.borrowed > 0);
   const maxVal = Math.max(...data.map((d) => Math.max(d.lent, d.borrowed)), 1);
@@ -52,7 +71,7 @@ export function BarChart({ data, currency = "" }: Props) {
           const isSelected = selectedIdx === i;
           return (
             <TouchableOpacity
-              key={i}
+              key={d.month}
               accessibilityRole="button"
               accessibilityLabel={`${d.month}: lent ${formatAmount(d.lent, currency, true)}, borrowed ${formatAmount(d.borrowed, currency, true)}`}
               style={[
@@ -64,10 +83,10 @@ export function BarChart({ data, currency = "" }: Props) {
             >
               <View style={styles.bars}>
                 <View style={styles.barWrapper}>
-                  <View style={[styles.bar, { height: lentH, backgroundColor: c.primary }]} />
+                  <AnimatedBar targetHeight={lentH} color={c.primary} />
                 </View>
                 <View style={styles.barWrapper}>
-                  <View style={[styles.bar, { height: borrowedH, backgroundColor: c.danger }]} />
+                  <AnimatedBar targetHeight={borrowedH} color={c.danger} />
                 </View>
               </View>
               <Text
@@ -105,7 +124,7 @@ export function BarChart({ data, currency = "" }: Props) {
       ) : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: { borderRadius: 16, borderWidth: 1, padding: 16, gap: 12 },

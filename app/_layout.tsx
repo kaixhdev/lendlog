@@ -7,6 +7,8 @@ import {
 } from "@expo-google-fonts/inter";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
+import { StatusBar } from "expo-status-bar";
+import * as SystemUI from "expo-system-ui";
 import React, { useCallback, useEffect, useState } from "react";
 import { Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -17,7 +19,8 @@ import { AnimatedLaunchSplash } from "@/components/AnimatedLaunchSplash";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { LaunchSplashProvider, useLaunchSplash } from "@/context/LaunchSplashContext";
 import { StorageProvider } from "@/context/StorageContext";
-import { ThemeProvider } from "@/context/ThemeContext";
+import { ThemeProvider, useThemeContext } from "@/context/ThemeContext";
+import { useColors } from "@/hooks/useColors";
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 SplashScreen.setOptions({ duration: 0, fade: false });
@@ -44,9 +47,13 @@ function RootLayoutNav() {
 }
 
 function RootLayoutShell({ fontsReady }: { fontsReady: boolean }) {
+  const { theme } = useThemeContext();
+  const c = useColors();
   const { setSplashActive } = useLaunchSplash();
   const [splashReady, setSplashReady] = useState(false);
   const [splashDone, setSplashDone] = useState(false);
+
+  const rootBg = splashDone ? c.background : "#0A0A0A";
 
   const handleSplashReady = useCallback(() => setSplashReady(true), []);
   const handleSplashFinish = useCallback(() => {
@@ -63,8 +70,13 @@ function RootLayoutShell({ fontsReady }: { fontsReady: boolean }) {
     return () => clearTimeout(fallback);
   }, [splashReady]);
 
+  useEffect(() => {
+    SystemUI.setBackgroundColorAsync(rootBg).catch(() => {});
+  }, [rootBg]);
+
   return (
-    <GestureHandlerRootView style={{ flex: 1, backgroundColor: "#0A0A0A" }}>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: rootBg }}>
+      <StatusBar style={splashDone ? (theme === "dark" ? "light" : "dark") : "light"} />
       {fontsReady && (
         <KeyboardProvider>
           <RootLayoutNav />
@@ -88,8 +100,15 @@ export default function RootLayout() {
     Inter_600SemiBold,
     Inter_700Bold,
   });
+  const [fontTimeout, setFontTimeout] = useState(false);
 
-  const fontsReady = Boolean(fontsLoaded || fontError);
+  useEffect(() => {
+    if (fontsLoaded || fontError) return;
+    const timer = setTimeout(() => setFontTimeout(true), 2500);
+    return () => clearTimeout(timer);
+  }, [fontsLoaded, fontError]);
+
+  const fontsReady = Boolean(fontsLoaded || fontError || fontTimeout);
 
   return (
     <SafeAreaProvider>
