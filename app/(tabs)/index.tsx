@@ -10,7 +10,13 @@ import {
   StyleSheet, TouchableOpacity, View, Text,
 } from "react-native";
 import Animated, {
-  Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming,
+  Easing,
+  Extrapolation,
+  ReduceMotion,
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AddRecordModal } from "@/components/AddRecordModal";
@@ -116,8 +122,20 @@ export default function HomeScreen() {
     () => getFilteredRecords("all", "", "newest").slice(0, 5),
     [getFilteredRecords],
   );
-  const { splashActive, registerHeaderTarget } = useLaunchSplash();
+  const { splashActive, registerHeaderTarget, screenReveal } = useLaunchSplash();
   const brandRef = useRef<View>(null);
+
+  const revealBodyStyle = useAnimatedStyle(() => ({
+    opacity: screenReveal.value,
+    transform: [
+      { translateY: interpolate(screenReveal.value, [0, 1], [12, 0], Extrapolation.CLAMP) },
+      { scale: interpolate(screenReveal.value, [0, 1], [0.985, 1], Extrapolation.CLAMP) },
+    ],
+  }));
+
+  const revealFadeStyle = useAnimatedStyle(() => ({
+    opacity: screenReveal.value,
+  }));
 
   const fabProgress = useSharedValue(0);
 
@@ -240,24 +258,27 @@ export default function HomeScreen() {
               iconSize={30}
             />
           </View>
-          <TouchableOpacity
-            onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); router.push("/profile"); }}
-            style={[styles.profileBtn, { backgroundColor: c.card, borderColor: c.border }]}
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityLabel="Open Profile"
-          >
-            {profileImgSource ? (
-              <Image source={profileImgSource} style={styles.profileImg} contentFit="cover" />
-            ) : (
-              <Text style={[styles.profileInitial, { color: c.primary, fontFamily: "Inter_700Bold" }]}>
-                {profileInitial}
-              </Text>
-            )}
-          </TouchableOpacity>
+          <Animated.View style={revealFadeStyle}>
+            <TouchableOpacity
+              onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); router.push("/profile"); }}
+              style={[styles.profileBtn, { backgroundColor: c.card, borderColor: c.border }]}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Open Profile"
+            >
+              {profileImgSource ? (
+                <Image source={profileImgSource} style={styles.profileImg} contentFit="cover" />
+              ) : (
+                <Text style={[styles.profileInitial, { color: c.primary, fontFamily: "Inter_700Bold" }]}>
+                  {profileInitial}
+                </Text>
+              )}
+            </TouchableOpacity>
+          </Animated.View>
         </View>
 
-        {/* Hero Balance Card */}
+        <Animated.View style={[styles.revealBody, revealBodyStyle]}>
+          {/* Hero Balance Card */}
         <View style={[styles.heroCard, { backgroundColor: c.greenCard, borderColor: c.border }]}>
           <Text style={[styles.heroLabel, { color: c.primary, fontFamily: "Inter_600SemiBold" }]}>NET BALANCE</Text>
           <Text
@@ -379,7 +400,8 @@ export default function HomeScreen() {
           </TouchableOpacity>
         )}
 
-        <View style={{ height: 90 }} />
+          <View style={{ height: 90 }} />
+        </Animated.View>
       </ScrollView>
 
       {/* In-Tree Speed-Dial Overlay */}
@@ -413,16 +435,24 @@ export default function HomeScreen() {
       </Animated.View>
 
       {/* FAB */}
-      <TouchableOpacity
-        style={[styles.fab, { backgroundColor: c.primary, bottom: Platform.OS === "web" ? 32 : 20 }]}
-        onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); setShowFabMenu((v) => !v); }}
-        accessibilityRole="button"
-        accessibilityLabel={showFabMenu ? "Close add record menu" : "Add lending or borrowing record"}
+      <Animated.View
+        style={[
+          styles.fab,
+          { backgroundColor: c.primary, bottom: Platform.OS === "web" ? 32 : 20 },
+          revealFadeStyle,
+        ]}
       >
-        <Animated.View style={fabIconStyle}>
-          <Feather name="plus" size={26} color={c.primaryForeground} />
-        </Animated.View>
-      </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.fabTouch}
+          onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); setShowFabMenu((v) => !v); }}
+          accessibilityRole="button"
+          accessibilityLabel={showFabMenu ? "Close add record menu" : "Add lending or borrowing record"}
+        >
+          <Animated.View style={fabIconStyle}>
+            <Feather name="plus" size={26} color={c.primaryForeground} />
+          </Animated.View>
+        </TouchableOpacity>
+      </Animated.View>
 
       <AddRecordModal
         visible={showModal}
@@ -450,6 +480,7 @@ const styles = StyleSheet.create({
   profileImg: { width: 38, height: 38, borderRadius: 19 },
   profileInitial: { fontSize: 17 },
   heroCard: { borderRadius: 20, borderWidth: 1, padding: 24, gap: 6, alignItems: "center" },
+  revealBody: { gap: 14 },
   heroLabel: { fontSize: 12, letterSpacing: 1 },
   heroAmount: { fontSize: 48, maxWidth: "100%" },
   heroSub: { fontSize: 14 },
@@ -468,7 +499,8 @@ const styles = StyleSheet.create({
   emptyText: { fontSize: 13, textAlign: "center" },
   seeAllBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 14, borderRadius: 12, borderWidth: 1 },
   seeAllText: { fontSize: 15 },
-  fab: { position: "absolute", right: 20, width: 58, height: 58, borderRadius: 29, alignItems: "center", justifyContent: "center", shadowColor: "#000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 12, zIndex: 21 },
+  fab: { position: "absolute", right: 20, width: 58, height: 58, borderRadius: 29, shadowColor: "#000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 12, zIndex: 21 },
+  fabTouch: { width: "100%", height: "100%", borderRadius: 29, alignItems: "center", justifyContent: "center" },
   fabOverlay: { ...StyleSheet.absoluteFillObject, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.45)", zIndex: 20, elevation: 10 },
   overdueBanner: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 14, borderWidth: 1 },
   overdueText: { flex: 1, fontSize: 13 },

@@ -10,6 +10,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import Animated, { Extrapolation, interpolate, useAnimatedStyle } from "react-native-reanimated";
 import { KeyboardAwareScrollView, KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -38,7 +39,14 @@ export default function OnboardingScreen() {
   const router = useRouter();
   const { settings, completeOnboarding, skipOnboarding } = useStorage();
   const { themePreference, setThemePreference } = useThemeContext();
-  const { splashActive, registerHeaderTarget } = useLaunchSplash();
+  const { splashActive, registerHeaderTarget, screenReveal } = useLaunchSplash();
+
+  const onboardingRevealStyle = useAnimatedStyle(() => ({
+    opacity: screenReveal.value,
+    transform: [
+      { translateY: interpolate(screenReveal.value, [0, 1], [12, 0], Extrapolation.CLAMP) },
+    ],
+  }));
 
   const brandHeaderRef = useRef<View>(null);
   const submitLockRef = useRef(false);
@@ -224,7 +232,8 @@ export default function OnboardingScreen() {
               </View>
             </View>
 
-            <View style={styles.welcomeHero}>
+            <Animated.View style={onboardingRevealStyle}>
+              <View style={styles.welcomeHero}>
               <View style={[styles.logoBadge, { backgroundColor: c.primary + "18" }]}>
                 <Feather name="book-open" size={44} color={c.primary} />
               </View>
@@ -304,6 +313,7 @@ export default function OnboardingScreen() {
                 </Text>
               </TouchableOpacity>
             </View>
+            </Animated.View>
           </View>
         )}
 

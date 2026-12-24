@@ -12,7 +12,6 @@ import Animated, {
   Easing,
   Extrapolation,
   ReduceMotion,
-  SharedValue,
   cancelAnimation,
   interpolate,
   useAnimatedStyle,
@@ -22,13 +21,12 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Svg, { Path, Rect } from "react-native-svg";
 import { scheduleOnRN } from "react-native-worklets";
 
 import {
   LENDLOG_BRAND_GREEN,
   LENDLOG_LOCKUP_GAP,
-  LENDLOG_PATHS,
+  LendLogEmblem,
   LendLogWordmark,
 } from "@/components/BrandLogo";
 import { useLaunchSplash } from "@/context/LaunchSplashContext";
@@ -37,14 +35,16 @@ import { useColors } from "@/hooks/useColors";
 const CARD_SIZE = 216;
 const CARD_RADIUS = 51.84; // 24% of CARD_SIZE -> scales to exact 7.2px (rx=24) at 30px header tile
 const EMBLEM_SIZE = 128;
-const SVG_SCALE = EMBLEM_SIZE / 100;
 // Match Android 12+ native splash tile (~155.5dp / 216dp) so entry has zero size jump
 const NATIVE_ENTRY_SCALE = 0.72;
 const HEADER_ICON_SIZE = 30;
 const HEADER_FONT_SIZE = 23;
 const TARGET_SCALE = HEADER_ICON_SIZE / CARD_SIZE;
 const EMBLEM_MORPH_SCALE = CARD_SIZE / EMBLEM_SIZE; // 1.6875
-const REVEAL_HOLD_MS = 1100;
+const REVEAL_HOLD_MS = 900;
+const MORPH_DURATION_MS = 780;
+const BLEND_DELAY_MS = 420;
+const BLEND_DURATION_MS = 540;
 const HARD_TIMEOUT_MS = 3400;
 
 interface AnimatedLaunchSplashProps {
@@ -53,61 +53,11 @@ interface AnimatedLaunchSplashProps {
   onFinish: () => void;
 }
 
-interface ClipWipeLayerProps {
-  progress: SharedValue<number>;
-  axis: "x" | "y";
-  from: number;
-  to: number;
-  opaqueFromZero?: boolean;
-  children: React.ReactNode;
-}
-
-function ClipWipeLayer({
-  progress,
-  axis,
-  from,
-  to,
-  opaqueFromZero = false,
-  children,
-}: ClipWipeLayerProps) {
-  const maskStyle = useAnimatedStyle(() => {
-    const offset = interpolate(progress.value, [0, 1], [from, to], Extrapolation.CLAMP);
-    const opacity = opaqueFromZero
-      ? 1
-      : interpolate(progress.value, [0, 0.04, 1], [0, 1, 1], Extrapolation.CLAMP);
-    return {
-      opacity,
-      transform: [
-        { translateX: axis === "x" ? offset : 0 },
-        { translateY: axis === "y" ? offset : 0 },
-      ],
-    };
-  });
-
-  const innerStyle = useAnimatedStyle(() => {
-    const offset = interpolate(progress.value, [0, 1], [-from, -to], Extrapolation.CLAMP);
-    return {
-      transform: [
-        { translateX: axis === "x" ? offset : 0 },
-        { translateY: axis === "y" ? offset : 0 },
-      ],
-    };
-  });
-
-  return (
-    <View style={styles.wipeLayer} pointerEvents="none">
-      <Animated.View style={[styles.wipeLayer, maskStyle]}>
-        <Animated.View style={[styles.wipeLayer, innerStyle]}>{children}</Animated.View>
-      </Animated.View>
-    </View>
-  );
-}
-
 /**
- * 120fps UI-thread Reanimated 4 launch sequence: immediately dismisses native splash
- * on layout, reveals the LendLog emblem via clip-wipes, morphs the single card tile
- * smoothly into the top-left header emblem, and reveals the header wordmark after
- * the tile clears without overlapping logos or JS-thread state hitches.
+ * 120fps UI-thread Reanimated 4 launch sequence: seamlessly continues from the
+ * native splash logo tile, illuminates with aura + sheen, glides unhurriedly
+ * with the live wordmark locked to the tile, and dissolves cleanly as the
+ * destination screen rises into place.
  */
 export function AnimatedLaunchSplash({
   fontsReady = true,
@@ -117,7 +67,7 @@ export function AnimatedLaunchSplash({
   const c = useColors();
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
-  const { headerTarget, setSplashActive } = useLaunchSplash();
+  const { headerTarget, setSplashActive, screenReveal } = useLaunchSplash();
   const osReduceMotion = useReducedMotion();
 
   const overlayRef = useRef<View>(null);
@@ -125,37 +75,27 @@ export function AnimatedLaunchSplash({
   const overlayOriginRef = useRef({ x: 0, y: 0 });
   const [overlayLaidOut, setOverlayLaidOut] = useState(false);
 
-  // Reveal SharedValues
+  // Entry & sheen SharedValues — emblem starts visible from frame 0 to match native splash
   const entryScale = useSharedValue(NATIVE_ENTRY_SCALE);
-  const whiteWipe = useSharedValue(0);
-  const greenWipe = useSharedValue(0);
-  const emblemScale = useSharedValue(0.94);
+  const emblemScale = useSharedValue(0.95);
   const auraOp = useSharedValue(0);
-  const bar0 = useSharedValue(0);
-  const bar1 = useSharedValue(0);
-  const bar2 = useSharedValue(0);
-  const cardWordOp = useSharedValue(0);
-  const cardWordY = useSharedValue(8);
   const sheenProgress = useSharedValue(0);
 
-  // Handoff & Target SharedValues (zero flightDelta React state)
+  // Handoff & Target SharedValues (zero React state re-render mid-flight)
   const morph = useSharedValue(0);
   const backdropOp = useSharedValue(1);
   const reduceFade = useSharedValue(1);
 
+  const overlayW = useSharedValue(winW);
+  const overlayH = useSharedValue(winH);
   const fallbackInitY = insets.top + (Platform.OS === "web" ? 67 : 10);
   const targetDx = useSharedValue(16 + HEADER_ICON_SIZE / 2 - winW / 2);
   const targetDy = useSharedValue(fallbackInitY + HEADER_ICON_SIZE / 2 - winH / 2);
-  const targetTextX = useSharedValue(16 + HEADER_ICON_SIZE + LENDLOG_LOCKUP_GAP);
-  const targetTextY = useSharedValue(fallbackInitY);
   const targetH = useSharedValue(HEADER_ICON_SIZE);
-  const hasTarget = useSharedValue(0);
 
   const mountedRef = useRef(true);
   const readyRef = useRef(false);
   const timelineStartedRef = useRef(false);
-  const timelineStartMsRef = useRef<number | null>(null);
-  const cardWordStartedRef = useRef(false);
   const timelineDoneRef = useRef(false);
   const handoffStartedRef = useRef(false);
   const timedOutRef = useRef(false);
@@ -195,19 +135,21 @@ export function AnimatedLaunchSplash({
   const handleHandoffSettled = useCallback(() => {
     if (finishedRef.current || !mountedRef.current) return;
     finishedRef.current = true;
+    screenReveal.value = 1;
     setSplashActive(false);
     requestAnimationFrame(() => {
       if (mountedRef.current) {
         onFinish();
       }
     });
-  }, [onFinish, setSplashActive]);
+  }, [onFinish, screenReveal, setSplashActive]);
 
   const syncTargets = useCallback(() => {
-    const overlayW =
-      overlaySizeRef.current.width > 0 ? overlaySizeRef.current.width : winSizeRef.current.w;
-    const overlayH =
-      overlaySizeRef.current.height > 0 ? overlaySizeRef.current.height : winSizeRef.current.h;
+    const w = overlaySizeRef.current.width > 0 ? overlaySizeRef.current.width : winSizeRef.current.w;
+    const h = overlaySizeRef.current.height > 0 ? overlaySizeRef.current.height : winSizeRef.current.h;
+    overlayW.value = w;
+    overlayH.value = h;
+
     const ox = overlayOriginRef.current.x;
     const oy = overlayOriginRef.current.y;
     const target = headerTargetRef.current;
@@ -215,72 +157,34 @@ export function AnimatedLaunchSplash({
     if (target) {
       const tileCenterX = target.x - ox + HEADER_ICON_SIZE / 2;
       const tileCenterY = target.y - oy + target.height / 2;
-      targetDx.value = tileCenterX - overlayW / 2;
-      targetDy.value = tileCenterY - overlayH / 2;
-      targetTextX.value = target.x - ox + HEADER_ICON_SIZE + LENDLOG_LOCKUP_GAP;
-      targetTextY.value = target.y - oy;
+      targetDx.value = tileCenterX - w / 2;
+      targetDy.value = tileCenterY - h / 2;
       targetH.value = target.height;
-      hasTarget.value = 1;
       return;
     }
 
     const fallbackX = 16;
     const fallbackY = insetsTopRef.current + (Platform.OS === "web" ? 67 : 10);
-    targetDx.value = fallbackX + HEADER_ICON_SIZE / 2 - overlayW / 2;
-    targetDy.value = fallbackY + HEADER_ICON_SIZE / 2 - overlayH / 2;
-    targetTextX.value = fallbackX + HEADER_ICON_SIZE + LENDLOG_LOCKUP_GAP;
-    targetTextY.value = fallbackY;
+    targetDx.value = fallbackX + HEADER_ICON_SIZE / 2 - w / 2;
+    targetDy.value = fallbackY + HEADER_ICON_SIZE / 2 - h / 2;
     targetH.value = HEADER_ICON_SIZE;
-    hasTarget.value = 0;
-  }, [hasTarget, targetDx, targetDy, targetH, targetTextX, targetTextY]);
+  }, [overlayH, overlayW, targetDx, targetDy, targetH]);
 
   useEffect(() => {
     syncTargets();
   }, [headerTarget, winW, winH, insets.top, syncTargets]);
 
-  const snapRevealImmediate = useCallback(
-    (includeWordmark: boolean) => {
-      cancelAnimation(entryScale);
-      cancelAnimation(whiteWipe);
-      cancelAnimation(greenWipe);
-      cancelAnimation(emblemScale);
-      cancelAnimation(auraOp);
-      cancelAnimation(bar0);
-      cancelAnimation(bar1);
-      cancelAnimation(bar2);
-      cancelAnimation(cardWordOp);
-      cancelAnimation(cardWordY);
-      cancelAnimation(sheenProgress);
+  const snapEntryImmediate = useCallback(() => {
+    cancelAnimation(entryScale);
+    cancelAnimation(emblemScale);
+    cancelAnimation(auraOp);
+    cancelAnimation(sheenProgress);
 
-      entryScale.value = 1;
-      whiteWipe.value = 1;
-      greenWipe.value = 1;
-      emblemScale.value = 1;
-      auraOp.value = 0.9;
-      bar0.value = 1;
-      bar1.value = 1;
-      bar2.value = 1;
-      sheenProgress.value = 1;
-      if (includeWordmark) {
-        cardWordOp.value = 1;
-        cardWordY.value = 0;
-        cardWordStartedRef.current = true;
-      }
-    },
-    [
-      auraOp,
-      bar0,
-      bar1,
-      bar2,
-      cardWordOp,
-      cardWordY,
-      emblemScale,
-      entryScale,
-      greenWipe,
-      sheenProgress,
-      whiteWipe,
-    ],
-  );
+    entryScale.value = 1;
+    emblemScale.value = 1;
+    auraOp.value = 0.85;
+    sheenProgress.value = 1;
+  }, [auraOp, emblemScale, entryScale, sheenProgress]);
 
   const runHandoff = useCallback(
     (fast = false) => {
@@ -289,7 +193,12 @@ export function AnimatedLaunchSplash({
       syncTargets();
 
       if (reduceMotionRef.current) {
-        const fadeDuration = 160;
+        const fadeDuration = 180;
+        screenReveal.value = withTiming(1, {
+          duration: fadeDuration,
+          easing: Easing.out(Easing.cubic),
+          reduceMotion: ReduceMotion.Never,
+        });
         reduceFade.value = withTiming(0, {
           duration: fadeDuration,
           easing: Easing.out(Easing.cubic),
@@ -313,22 +222,31 @@ export function AnimatedLaunchSplash({
         return;
       }
 
-      const morphDuration = fast ? 180 : 500;
-      const fadeDelay = fast ? 40 : 180;
-      const fadeDuration = fast ? 140 : 360;
+      const morphDuration = fast ? 240 : MORPH_DURATION_MS;
+      const blendDelay = fast ? 60 : BLEND_DELAY_MS;
+      const blendDuration = fast ? 180 : BLEND_DURATION_MS;
 
       morph.value = withTiming(1, {
         duration: morphDuration,
-        easing: Easing.bezier(0.22, 1, 0.36, 1),
+        easing: Easing.bezier(0.37, 0, 0.2, 1),
       });
 
+      screenReveal.value = withDelay(
+        blendDelay,
+        withTiming(1, {
+          duration: blendDuration,
+          easing: Easing.out(Easing.cubic),
+          reduceMotion: ReduceMotion.Never,
+        }),
+      );
+
       backdropOp.value = withDelay(
-        fadeDelay,
+        blendDelay,
         withTiming(
           0,
           {
-            duration: fadeDuration,
-            easing: Easing.out(Easing.cubic),
+            duration: blendDuration,
+            easing: Easing.inOut(Easing.quad),
             reduceMotion: ReduceMotion.Never,
           },
           (finished) => {
@@ -340,9 +258,9 @@ export function AnimatedLaunchSplash({
         ),
       );
 
-      scheduleTimer(handleHandoffSettled, fadeDelay + fadeDuration + 180);
+      scheduleTimer(handleHandoffSettled, blendDelay + blendDuration + 180);
     },
-    [backdropOp, handleHandoffSettled, morph, reduceFade, scheduleTimer, syncTargets],
+    [backdropOp, handleHandoffSettled, morph, reduceFade, scheduleTimer, screenReveal, syncTargets],
   );
 
   const tryStartHandoff = useCallback(
@@ -377,7 +295,6 @@ export function AnimatedLaunchSplash({
     [markReady, syncTargets],
   );
 
-  // Mount lifecycle: ReduceMotion detection + hard 3400ms safety timeout + cleanup
   useEffect(() => {
     mountedRef.current = true;
 
@@ -387,7 +304,7 @@ export function AnimatedLaunchSplash({
         if (enabled) {
           reduceMotionRef.current = true;
           if (timelineStartedRef.current && !handoffStartedRef.current) {
-            snapRevealImmediate(fontsReadyRef.current);
+            snapEntryImmediate();
             scheduleTimer(() => {
               timelineDoneRef.current = true;
               tryStartHandoff(true);
@@ -400,7 +317,7 @@ export function AnimatedLaunchSplash({
     scheduleTimer(() => {
       timedOutRef.current = true;
       markReady();
-      snapRevealImmediate(true);
+      snapEntryImmediate();
       timelineDoneRef.current = true;
       runHandoff(true);
     }, HARD_TIMEOUT_MS);
@@ -410,15 +327,8 @@ export function AnimatedLaunchSplash({
       for (const id of timersRef.current) clearTimeout(id);
       timersRef.current = [];
       cancelAnimation(entryScale);
-      cancelAnimation(whiteWipe);
-      cancelAnimation(greenWipe);
       cancelAnimation(emblemScale);
       cancelAnimation(auraOp);
-      cancelAnimation(bar0);
-      cancelAnimation(bar1);
-      cancelAnimation(bar2);
-      cancelAnimation(cardWordOp);
-      cancelAnimation(cardWordY);
       cancelAnimation(sheenProgress);
       cancelAnimation(morph);
       cancelAnimation(backdropOp);
@@ -426,35 +336,27 @@ export function AnimatedLaunchSplash({
     };
   }, [
     auraOp,
-    bar0,
-    bar1,
-    bar2,
     backdropOp,
-    cardWordOp,
-    cardWordY,
     emblemScale,
     entryScale,
-    greenWipe,
     markReady,
     morph,
     reduceFade,
     runHandoff,
     scheduleTimer,
     sheenProgress,
-    snapRevealImmediate,
+    snapEntryImmediate,
     tryStartHandoff,
-    whiteWipe,
   ]);
 
-  // Start vector reveal timeline immediately on overlayLaidOut (decoupled from fontsReady)
+  // Smooth expansion & glossy sheen from native splash tile immediately on layout
   useEffect(() => {
     if (!overlayLaidOut || timelineStartedRef.current) return;
     timelineStartedRef.current = true;
-    timelineStartMsRef.current = Date.now();
     markReady();
 
     if (reduceMotionRef.current) {
-      snapRevealImmediate(fontsReadyRef.current);
+      snapEntryImmediate();
       scheduleTimer(() => {
         timelineDoneRef.current = true;
         tryStartHandoff(true);
@@ -463,41 +365,21 @@ export function AnimatedLaunchSplash({
     }
 
     entryScale.value = withTiming(1, {
-      duration: 220,
+      duration: 420,
+      easing: Easing.bezier(0.22, 1, 0.36, 1),
+    });
+    emblemScale.value = withTiming(1, {
+      duration: 420,
       easing: Easing.out(Easing.cubic),
     });
-    whiteWipe.value = withTiming(1, {
-      duration: 400,
-      easing: Easing.out(Easing.cubic),
+    auraOp.value = withTiming(0.85, {
+      duration: 480,
+      easing: Easing.out(Easing.quad),
     });
-    greenWipe.value = withDelay(
-      120,
-      withTiming(1, {
-        duration: 360,
-        easing: Easing.out(Easing.cubic),
-      }),
-    );
-    auraOp.value = withDelay(
-      120,
-      withTiming(0.9, {
-        duration: 380,
-        easing: Easing.out(Easing.quad),
-      }),
-    );
-    emblemScale.value = withDelay(
-      60,
-      withTiming(1, {
-        duration: 420,
-        easing: Easing.out(Easing.cubic),
-      }),
-    );
-    bar0.value = withDelay(320, withTiming(1, { duration: 180, easing: Easing.out(Easing.cubic) }));
-    bar1.value = withDelay(385, withTiming(1, { duration: 180, easing: Easing.out(Easing.cubic) }));
-    bar2.value = withDelay(450, withTiming(1, { duration: 180, easing: Easing.out(Easing.cubic) }));
     sheenProgress.value = withDelay(
-      560,
+      140,
       withTiming(1, {
-        duration: 460,
+        duration: 640,
         easing: Easing.inOut(Easing.cubic),
       }),
     );
@@ -508,48 +390,22 @@ export function AnimatedLaunchSplash({
     }, REVEAL_HOLD_MS);
   }, [
     auraOp,
-    bar0,
-    bar1,
-    bar2,
     emblemScale,
     entryScale,
-    greenWipe,
     markReady,
     overlayLaidOut,
     scheduleTimer,
     sheenProgress,
-    snapRevealImmediate,
+    snapEntryImmediate,
     tryStartHandoff,
-    whiteWipe,
   ]);
 
-  // Gate card wordmark reveal and handoff trigger on fontsReady
   useEffect(() => {
-    if (!overlayLaidOut || !fontsReady) return;
-
-    if (!cardWordStartedRef.current && !handoffStartedRef.current) {
-      cardWordStartedRef.current = true;
-      if (reduceMotionRef.current || timedOutRef.current) {
-        cardWordOp.value = 1;
-        cardWordY.value = 0;
-      } else {
-        const elapsed = timelineStartMsRef.current ? Date.now() - timelineStartMsRef.current : 0;
-        const wordDelay = Math.max(0, 480 - elapsed);
-        cardWordOp.value = withDelay(
-          wordDelay,
-          withTiming(1, { duration: 240, easing: Easing.out(Easing.cubic) }),
-        );
-        cardWordY.value = withDelay(
-          wordDelay,
-          withTiming(0, { duration: 260, easing: Easing.out(Easing.cubic) }),
-        );
-      }
+    if (fontsReady && timelineDoneRef.current) {
+      tryStartHandoff(reduceMotionRef.current);
     }
+  }, [fontsReady, tryStartHandoff]);
 
-    tryStartHandoff(reduceMotionRef.current);
-  }, [cardWordOp, cardWordY, fontsReady, overlayLaidOut, tryStartHandoff]);
-
-  // Trigger handoff as soon as headerTarget registers once timeline + fonts are ready
   useEffect(() => {
     if (headerTarget) {
       tryStartHandoff(reduceMotionRef.current);
@@ -577,17 +433,17 @@ export function AnimatedLaunchSplash({
   }));
 
   const auraStyle = useAnimatedStyle(() => {
-    const morphFade = interpolate(morph.value, [0, 0.3], [1, 0], Extrapolation.CLAMP);
+    const morphFade = interpolate(morph.value, [0, 0.28], [1, 0], Extrapolation.CLAMP);
     return {
       opacity: auraOp.value * morphFade,
     };
   });
 
   const emblemBoxStyle = useAnimatedStyle(() => {
-    const morphTy = interpolate(morph.value, [0, 0.5], [0, 16], Extrapolation.CLAMP);
+    const morphTy = interpolate(morph.value, [0, 0.45], [0, 16], Extrapolation.CLAMP);
     const morphScale = interpolate(
       morph.value,
-      [0, 0.65],
+      [0, 0.55],
       [1, EMBLEM_MORPH_SCALE],
       Extrapolation.CLAMP,
     );
@@ -596,14 +452,10 @@ export function AnimatedLaunchSplash({
     };
   });
 
-  const cardWordStyle = useAnimatedStyle(() => {
-    const morphFade = interpolate(morph.value, [0, 0.22], [1, 0], Extrapolation.CLAMP);
-    const tuckY = interpolate(morph.value, [0, 0.22], [0, -6], Extrapolation.CLAMP);
-    return {
-      opacity: cardWordOp.value * morphFade,
-      transform: [{ translateY: cardWordY.value + tuckY }],
-    };
-  });
+  const cardWordStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(morph.value, [0, 0.2], [1, 0], Extrapolation.CLAMP),
+    transform: [{ translateY: interpolate(morph.value, [0, 0.2], [0, -6], Extrapolation.CLAMP) }],
+  }));
 
   const sheenStyle = useAnimatedStyle(() => {
     const tx = interpolate(
@@ -612,7 +464,7 @@ export function AnimatedLaunchSplash({
       [-CARD_SIZE * 1.3, CARD_SIZE * 1.3],
       Extrapolation.CLAMP,
     );
-    const morphFade = interpolate(morph.value, [0, 0.15], [1, 0], Extrapolation.CLAMP);
+    const morphFade = interpolate(morph.value, [0, 0.14], [1, 0], Extrapolation.CLAMP);
     return {
       opacity: morphFade,
       transform: [{ translateX: tx }, { rotate: "-28deg" }],
@@ -620,22 +472,23 @@ export function AnimatedLaunchSplash({
   });
 
   const lightCrossFadeStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(backdropOp.value, [0.1, 0.75], [1, 0], Extrapolation.CLAMP),
+    opacity: interpolate(backdropOp.value, [0.1, 0.8], [1, 0], Extrapolation.CLAMP),
   }));
 
+  // Lock wordmark position to the gliding tile so tile and text never drift vertically apart
   const headerWordStyle = useAnimatedStyle(() => {
-    const op = interpolate(morph.value, [0.46, 0.88], [0, 1], Extrapolation.CLAMP);
-    const glideX = interpolate(morph.value, [0.46, 0.88], [-8, 0], Extrapolation.CLAMP);
+    const tx = interpolate(morph.value, [0, 1], [0, targetDx.value], Extrapolation.CLAMP);
+    const ty = interpolate(morph.value, [0, 1], [0, targetDy.value], Extrapolation.CLAMP);
+    const op = interpolate(morph.value, [0.54, 0.92], [0, 1], Extrapolation.CLAMP);
+    const glideX = interpolate(morph.value, [0.54, 0.96], [-10, 0], Extrapolation.CLAMP);
     return {
       opacity: op * reduceFade.value,
-      left: targetTextX.value,
-      top: targetTextY.value,
+      left: overlayW.value / 2 + tx + HEADER_ICON_SIZE / 2 + LENDLOG_LOCKUP_GAP,
+      top: overlayH.value / 2 + ty - targetH.value / 2,
       height: targetH.value,
       transform: [{ translateX: glideX }],
     };
   });
-
-  const barWipes = [bar0, bar1, bar2] as const;
 
   return (
     <View
@@ -660,52 +513,11 @@ export function AnimatedLaunchSplash({
             style={styles.cardSurface}
           >
             <Animated.View style={[styles.emblemBox, emblemBoxStyle]}>
-              <ClipWipeLayer progress={whiteWipe} axis="y" from={-96} to={0} opaqueFromZero>
-                <Svg width={EMBLEM_SIZE} height={EMBLEM_SIZE} viewBox="0 0 100 100">
-                  <Path d={LENDLOG_PATHS.whiteLFill} fill="#FFFFFF" />
-                </Svg>
-              </ClipWipeLayer>
-
-              <ClipWipeLayer progress={greenWipe} axis="y" from={-112} to={0}>
-                <Svg width={EMBLEM_SIZE} height={EMBLEM_SIZE} viewBox="0 0 100 100">
-                  <Path d={LENDLOG_PATHS.greenLFill} fill={LENDLOG_BRAND_GREEN} />
-                </Svg>
-              </ClipWipeLayer>
-
-              {LENDLOG_PATHS.bars.map((bar, idx) => {
-                const startTx = Math.floor(bar.x * SVG_SCALE - 2) - EMBLEM_SIZE;
-                return (
-                  <ClipWipeLayer key={idx} progress={barWipes[idx]} axis="x" from={startTx} to={0}>
-                    <Svg width={EMBLEM_SIZE} height={EMBLEM_SIZE} viewBox="0 0 100 100">
-                      <Rect
-                        x={bar.x}
-                        y={bar.y}
-                        width={bar.width}
-                        height={bar.height}
-                        rx={bar.rx}
-                        fill={LENDLOG_BRAND_GREEN}
-                      />
-                    </Svg>
-                  </ClipWipeLayer>
-                );
-              })}
+              <LendLogEmblem size={EMBLEM_SIZE} withTile={false} greenColor={LENDLOG_BRAND_GREEN} />
 
               {isLightMode && (
-                <Animated.View style={[styles.wipeLayer, lightCrossFadeStyle]} pointerEvents="none">
-                  <Svg width={EMBLEM_SIZE} height={EMBLEM_SIZE} viewBox="0 0 100 100">
-                    <Path d={LENDLOG_PATHS.greenLFill} fill={c.primary} />
-                    {LENDLOG_PATHS.bars.map((bar, idx) => (
-                      <Rect
-                        key={idx}
-                        x={bar.x}
-                        y={bar.y}
-                        width={bar.width}
-                        height={bar.height}
-                        rx={bar.rx}
-                        fill={c.primary}
-                      />
-                    ))}
-                  </Svg>
+                <Animated.View style={[styles.lightEmblemOverlay, lightCrossFadeStyle]} pointerEvents="none">
+                  <LendLogEmblem size={EMBLEM_SIZE} withTile={false} greenColor={c.primary} />
                 </Animated.View>
               )}
             </Animated.View>
@@ -719,7 +531,6 @@ export function AnimatedLaunchSplash({
               />
             </Animated.View>
 
-            {/* Glossy diagonal sheen sweep */}
             <Animated.View pointerEvents="none" style={[styles.sheenWrap, sheenStyle]}>
               <LinearGradient
                 colors={["rgba(255,255,255,0)", "rgba(255,255,255,0.14)", "rgba(255,255,255,0)"]}
@@ -732,7 +543,7 @@ export function AnimatedLaunchSplash({
         </Animated.View>
       </Animated.View>
 
-      {/* Text-only header wordmark anchored cleanly beside the morphed 30x30 tile */}
+      {/* Text-only header wordmark synced live to the gliding tile */}
       <Animated.View pointerEvents="none" style={[styles.headerWordSlot, headerWordStyle]}>
         <LendLogWordmark
           textColor="#F4F4F4"
@@ -804,13 +615,8 @@ const styles = StyleSheet.create({
     marginBottom: 4,
     overflow: "hidden",
   },
-  wipeLayer: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    width: EMBLEM_SIZE,
-    height: EMBLEM_SIZE,
-    overflow: "hidden",
+  lightEmblemOverlay: {
+    ...StyleSheet.absoluteFillObject,
   },
   sheenWrap: {
     position: "absolute",
