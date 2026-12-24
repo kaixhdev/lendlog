@@ -3,17 +3,19 @@ import Constants from "expo-constants";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Modal, Platform, Pressable, RefreshControl, ScrollView,
-  StyleSheet, Text, TouchableOpacity, View,
+  StyleSheet, TouchableOpacity, View, Text,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AddRecordModal } from "@/components/AddRecordModal";
+import { LendLogBrandLockup } from "@/components/BrandLogo";
 import { FadeInView } from "@/components/FadeInView";
 import { RecordCard } from "@/components/RecordCard";
 import { StatCard } from "@/components/StatCard";
 import { UpdateModal } from "@/components/UpdateModal";
+import { useLaunchSplash } from "@/context/LaunchSplashContext";
 import { useStorage } from "@/context/StorageContext";
 import { useColors } from "@/hooks/useColors";
 import { resolveProfilePhotoSource } from "@/lib/branding";
@@ -87,6 +89,23 @@ export default function HomeScreen() {
   const currency = settings.currency;
   const profileImgSource = resolveProfilePhotoSource(settings.profilePhoto);
   const recentRecords = getFilteredRecords("all", "", "newest").slice(0, 5);
+  const { splashActive, registerHeaderTarget } = useLaunchSplash();
+  const brandRef = useRef<View>(null);
+
+  const reportBrandTarget = useCallback(() => {
+    if (loading || !hasCompletedOnboarding) return;
+    requestAnimationFrame(() => {
+      brandRef.current?.measureInWindow((x, y, width, height) => {
+        if (width > 0 && height > 0) {
+          registerHeaderTarget({ x, y, width, height, hasLogo: true });
+        }
+      });
+    });
+  }, [loading, hasCompletedOnboarding, registerHeaderTarget]);
+
+  useEffect(() => {
+    reportBrandTarget();
+  }, [reportBrandTarget]);
 
   const topPad = Platform.OS === "web" ? 67 : insets.top;
 
@@ -133,7 +152,21 @@ export default function HomeScreen() {
       >
         {/* Top bar */}
         <View style={styles.topBar}>
-          <Text style={[styles.appTitle, { color: c.text, fontFamily: "Inter_700Bold" }]}>LendLog</Text>
+          <View
+            ref={brandRef}
+            collapsable={false}
+            onLayout={reportBrandTarget}
+            style={{ opacity: splashActive ? 0 : 1 }}
+            accessibilityRole="header"
+            accessibilityLabel="LendLog"
+          >
+            <LendLogBrandLockup
+              textColor={c.text}
+              accentColor={c.primary}
+              fontSize={23}
+              iconSize={30}
+            />
+          </View>
           <TouchableOpacity
             onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); router.push("/profile"); }}
             style={[styles.profileBtn, { backgroundColor: c.card, borderColor: c.border }]}
@@ -320,7 +353,6 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   content: { paddingHorizontal: 16, gap: 14 },
   topBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 4 },
-  appTitle: { fontSize: 26, letterSpacing: -0.5 },
   profileBtn: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center", borderWidth: 1.5 },
   profileImg: { width: 38, height: 38, borderRadius: 19 },
   profileInitial: { fontSize: 17 },

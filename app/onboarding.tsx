@@ -1,6 +1,5 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -15,11 +14,11 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { LendLogBrandLockup } from "@/components/BrandLogo";
 import { useLaunchSplash } from "@/context/LaunchSplashContext";
 import { useStorage } from "@/context/StorageContext";
 import { ThemePreference, useThemeContext } from "@/context/ThemeContext";
 import { useColors } from "@/hooks/useColors";
-import { EXISTING_LENDLOG_LOGO } from "@/lib/branding";
 import { requestNotificationPermission } from "@/lib/notifications";
 
 const CURRENCY_OPTIONS = [
@@ -212,14 +211,16 @@ export default function OnboardingScreen() {
                 ref={brandHeaderRef}
                 collapsable={false}
                 onLayout={reportBrandHeader}
-                style={[styles.brandLockup, { opacity: splashActive ? 0 : 1 }]}
+                style={{ opacity: splashActive ? 0 : 1 }}
                 accessibilityRole="header"
                 accessibilityLabel="LendLog"
               >
-                <Image source={EXISTING_LENDLOG_LOGO} style={styles.brandLogoIcon} contentFit="cover" />
-                <Text style={[styles.brandHeaderText, { color: c.text, fontFamily: "Inter_700Bold" }]}>
-                  Lend<Text style={{ color: c.primary }}>Log</Text>
-                </Text>
+                <LendLogBrandLockup
+                  textColor={c.text}
+                  accentColor={c.primary}
+                  fontSize={23}
+                  iconSize={30}
+                />
               </View>
             </View>
 
@@ -899,20 +900,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     minHeight: 34,
     marginBottom: 4,
-  },
-  brandLockup: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  brandLogoIcon: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
-  },
-  brandHeaderText: {
-    fontSize: 21,
-    letterSpacing: -0.3,
   },
   welcomeHero: {
     alignItems: "center",

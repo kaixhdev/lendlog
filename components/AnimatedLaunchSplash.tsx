@@ -1,4 +1,4 @@
-import { Image } from "expo-image";
+import { LinearGradient } from "expo-linear-gradient";
 import { StatusBar } from "expo-status-bar";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -12,18 +12,18 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Path } from "react-native-svg";
 
+import { LENDLOG_BRAND_GREEN, LENDLOG_PATHS, LendLogBrandLockup } from "@/components/BrandLogo";
 import { useLaunchSplash } from "@/context/LaunchSplashContext";
-import { EXISTING_LENDLOG_LOGO } from "@/lib/branding";
+import { useColors } from "@/hooks/useColors";
 
-const LAUNCH_ANIMATION = require("../assets/images/launch-animation.webp");
-const ANIMATION_PLAY_MS = 2050;
-const HANDOFF_DURATION_MS = 520;
-const FADE_DURATION_MS = 280;
-const REDUCE_MOTION_DURATION_MS = 180;
-const ASSET_FALLBACK_MS = 150;
-const HARD_TIMEOUT_MS = 3500;
-const CARD_SIZE = 240;
+const AnimatedPath = Animated.createAnimatedComponent(Path);
+
+const CARD_SIZE = 216;
+const WHITE_L_LEN = 108;
+const GREEN_L_LEN = 76;
+const HARD_TIMEOUT_MS = 3400;
 
 interface AnimatedLaunchSplashProps {
   fontsReady?: boolean;
@@ -32,27 +32,47 @@ interface AnimatedLaunchSplashProps {
 }
 
 /**
- * Full-screen obsidian launch overlay that plays the cropped animated LendLog
- * emblem once, then either glides/scales into Onboarding's top-left brand header
- * or dissolves smoothly into the already-configured Home screen.
+ * Resolution-independent 60fps vector launch animation recreating the LendLog
+ * light-trail stroke draw, staggered ledger bars, diagonal glossy sheen, brief
+ * final splash hold, and seamless continuous glide into the Home/Onboarding header.
  */
-export function AnimatedLaunchSplash({ fontsReady = true, onReady, onFinish }: AnimatedLaunchSplashProps) {
+export function AnimatedLaunchSplash({
+  fontsReady = true,
+  onReady,
+  onFinish,
+}: AnimatedLaunchSplashProps) {
+  const c = useColors();
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
   const { headerTarget } = useLaunchSplash();
 
-  const handoff = useRef(new Animated.Value(0)).current;
   const overlayRef = useRef<View>(null);
   const overlayOriginRef = useRef({ x: 0, y: 0 });
-
-  const [lockupSize, setLockupSize] = useState({ width: 120, height: 32 });
+  const [lockupSize, setLockupSize] = useState({ width: 132, height: 30 });
   const [flightDelta, setFlightDelta] = useState<{ dx: number; dy: number } | null>(null);
-  const [useHeaderHandoff, setUseHeaderHandoff] = useState<boolean>(false);
+
+  // Stroke draw values (JS-driven only on native during 0..680ms)
+  const whiteDash = useRef(new Animated.Value(Platform.OS === "web" ? 0 : WHITE_L_LEN)).current;
+  const greenDash = useRef(new Animated.Value(Platform.OS === "web" ? 0 : GREEN_L_LEN)).current;
+
+  // GPU native-driver values for fills, glow, bars, sheen, wordmark, and handoff
+  const whiteFillOp = useRef(new Animated.Value(Platform.OS === "web" ? 1 : 0)).current;
+  const whiteGlowOp = useRef(new Animated.Value(0)).current;
+  const greenFillOp = useRef(new Animated.Value(Platform.OS === "web" ? 1 : 0)).current;
+  const auraOp = useRef(new Animated.Value(0.15)).current;
+  const barAnims = useRef([
+    new Animated.Value(0),
+    new Animated.Value(0),
+    new Animated.Value(0),
+  ]).current;
+  const cardWordOpacity = useRef(new Animated.Value(0)).current;
+  const cardWordSlide = useRef(new Animated.Value(8)).current;
+  const sheenProgress = useRef(new Animated.Value(0)).current;
+  const handoff = useRef(new Animated.Value(0)).current;
 
   const mountedRef = useRef(true);
   const readyRef = useRef(false);
-  const startedRef = useRef(false);
-  const exitingRef = useRef(false);
+  const handoffStartedRef = useRef(false);
   const finishedRef = useRef(false);
   const reduceMotionRef = useRef(false);
   const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -66,6 +86,12 @@ export function AnimatedLaunchSplash({ fontsReady = true, onReady, onFinish }: A
   const insetsTopRef = useRef(insets.top);
   insetsTopRef.current = insets.top;
 
+  const safeFinish = useCallback(() => {
+    if (finishedRef.current || !mountedRef.current) return;
+    finishedRef.current = true;
+    onFinish();
+  }, [onFinish]);
+
   const scheduleTimer = useCallback((fn: () => void, ms: number) => {
     const id = setTimeout(() => {
       if (mountedRef.current) fn();
@@ -73,12 +99,6 @@ export function AnimatedLaunchSplash({ fontsReady = true, onReady, onFinish }: A
     timersRef.current.push(id);
     return id;
   }, []);
-
-  const safeFinish = useCallback(() => {
-    if (finishedRef.current || !mountedRef.current) return;
-    finishedRef.current = true;
-    onFinish();
-  }, [onFinish]);
 
   const computeFlightDelta = useCallback(() => {
     const { w, h } = winSizeRef.current;
@@ -90,8 +110,8 @@ export function AnimatedLaunchSplash({ fontsReady = true, onReady, onFinish }: A
       const targetCenterY = target.y - oy + target.height / 2;
       return { dx: targetCenterX - w / 2, dy: targetCenterY - h / 2 };
     }
-    const fallbackLeft = 20;
-    const fallbackTop = insetsTopRef.current + (Platform.OS === "web" ? 20 : 12);
+    const fallbackLeft = 16;
+    const fallbackTop = insetsTopRef.current + (Platform.OS === "web" ? 67 : 10);
     const lw = lockupSizeRef.current.width;
     const lh = lockupSizeRef.current.height;
     return {
@@ -100,113 +120,228 @@ export function AnimatedLaunchSplash({ fontsReady = true, onReady, onFinish }: A
     };
   }, []);
 
-  const triggerHandoff = useCallback(() => {
-    if (exitingRef.current || !mountedRef.current) return;
-    exitingRef.current = true;
-
-    const target = headerTargetRef.current;
-    const canGlideToHeader = Boolean(target && target.hasLogo !== false) && !reduceMotionRef.current;
-    setUseHeaderHandoff(canGlideToHeader);
-    if (canGlideToHeader) {
+  const runHandoff = useCallback(
+    (fast = false) => {
+      if (handoffStartedRef.current || !mountedRef.current) return;
+      handoffStartedRef.current = true;
       setFlightDelta(computeFlightDelta());
-    }
 
-    const useNative = Platform.OS !== "web";
-    const duration = reduceMotionRef.current
-      ? REDUCE_MOTION_DURATION_MS
-      : canGlideToHeader
-        ? HANDOFF_DURATION_MS
-        : FADE_DURATION_MS;
+      const useNative = Platform.OS !== "web";
+      Animated.timing(handoff, {
+        toValue: 1,
+        duration: fast ? 200 : 540,
+        easing: Easing.bezier(0.22, 1, 0.36, 1),
+        useNativeDriver: useNative,
+      }).start(safeFinish);
+    },
+    [computeFlightDelta, handoff, safeFinish],
+  );
 
-    Animated.timing(handoff, {
-      toValue: 1,
-      duration,
-      easing: canGlideToHeader ? Easing.bezier(0.22, 1, 0.36, 1) : Easing.out(Easing.cubic),
-      useNativeDriver: useNative,
-    }).start(safeFinish);
-  }, [computeFlightDelta, handoff, safeFinish]);
-
-  const startPlaybackWindow = useCallback(() => {
-    if (startedRef.current) return;
-    startedRef.current = true;
-    const waitMs = reduceMotionRef.current ? 100 : ANIMATION_PLAY_MS;
-    scheduleTimer(triggerHandoff, waitMs);
-  }, [scheduleTimer, triggerHandoff]);
-
-  const markReady = useCallback(() => {
+  const measureOverlay = useCallback(() => {
     if (!readyRef.current) {
       readyRef.current = true;
       onReady();
     }
-    startPlaybackWindow();
-  }, [onReady, startPlaybackWindow]);
-
-  const measureOverlay = useCallback(() => {
     overlayRef.current?.measureInWindow((ox, oy) => {
       if (Number.isFinite(ox) && Number.isFinite(oy)) {
         overlayOriginRef.current = { x: ox, y: oy };
       }
     });
-  }, []);
+  }, [onReady]);
 
   useEffect(() => {
     mountedRef.current = true;
+    if (!readyRef.current) {
+      readyRef.current = true;
+      onReady();
+    }
+
+    const useNative = Platform.OS !== "web";
+
     AccessibilityInfo.isReduceMotionEnabled()
       .then((enabled) => {
         if (!mountedRef.current) return;
         reduceMotionRef.current = enabled;
-        if (enabled && startedRef.current && !exitingRef.current) {
-          scheduleTimer(triggerHandoff, 100);
+        if (enabled) {
+          whiteDash.setValue(0);
+          greenDash.setValue(0);
+          whiteFillOp.setValue(1);
+          greenFillOp.setValue(1);
+          barAnims.forEach((b) => b.setValue(1));
+          cardWordOpacity.setValue(1);
+          cardWordSlide.setValue(0);
+          scheduleTimer(() => runHandoff(true), 120);
         }
       })
       .catch(() => {});
 
-    scheduleTimer(markReady, ASSET_FALLBACK_MS);
-    scheduleTimer(triggerHandoff, HARD_TIMEOUT_MS);
+    // Beat 1: Crisp vector stroke light-trail draw (0ms -> 760ms)
+    if (Platform.OS !== "web") {
+      Animated.parallel([
+        Animated.timing(whiteDash, {
+          toValue: 0,
+          duration: 460,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: false,
+        }),
+        Animated.sequence([
+          Animated.delay(140),
+          Animated.timing(greenDash, {
+            toValue: 0,
+            duration: 420,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: false,
+          }),
+        ]),
+      ]).start();
+    }
+
+    Animated.parallel([
+      // White glow flare fades cleanly into solid white L
+      Animated.sequence([
+        Animated.timing(whiteGlowOp, { toValue: 0.9, duration: 180, useNativeDriver: useNative }),
+        Animated.delay(140),
+        Animated.timing(whiteGlowOp, { toValue: 0, duration: 240, useNativeDriver: useNative }),
+      ]),
+      Animated.sequence([
+        Animated.delay(240),
+        Animated.timing(whiteFillOp, {
+          toValue: 1,
+          duration: 240,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: useNative,
+        }),
+      ]),
+      // Green L fill + soft emerald card aura bloom
+      Animated.sequence([
+        Animated.delay(340),
+        Animated.parallel([
+          Animated.timing(greenFillOp, {
+            toValue: 1,
+            duration: 240,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: useNative,
+          }),
+          Animated.timing(auraOp, {
+            toValue: 0.9,
+            duration: 380,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: useNative,
+          }),
+        ]),
+      ]),
+      // 3 ledger bars stagger cleanly inside green L
+      ...barAnims.map((bar, idx) =>
+        Animated.sequence([
+          Animated.delay(410 + idx * 75),
+          Animated.timing(bar, {
+            toValue: 1,
+            duration: 210,
+            easing: Easing.out(Easing.back(1.2)),
+            useNativeDriver: useNative,
+          }),
+        ]),
+      ),
+      // Beat 2: Wordmark reveal + diagonal glossy sheen (620ms -> 1240ms)
+      Animated.sequence([
+        Animated.delay(600),
+        Animated.parallel([
+          Animated.timing(cardWordOpacity, {
+            toValue: 1,
+            duration: 300,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: useNative,
+          }),
+          Animated.timing(cardWordSlide, {
+            toValue: 0,
+            duration: 320,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: useNative,
+          }),
+        ]),
+      ]),
+      Animated.sequence([
+        Animated.delay(720),
+        Animated.timing(sheenProgress, {
+          toValue: 1,
+          duration: 540,
+          easing: Easing.inOut(Easing.cubic),
+          useNativeDriver: useNative,
+        }),
+      ]),
+    ]).start();
+
+    // Beat 3 -> 4: Brief final splash hold (~320ms), then continuous glide to header
+    scheduleTimer(() => runHandoff(false), 1560);
+    scheduleTimer(() => runHandoff(true), HARD_TIMEOUT_MS);
 
     return () => {
       mountedRef.current = false;
       for (const id of timersRef.current) clearTimeout(id);
       timersRef.current = [];
     };
-  }, [markReady, scheduleTimer, triggerHandoff]);
+  }, [
+    auraOp,
+    barAnims,
+    cardWordOpacity,
+    cardWordSlide,
+    greenDash,
+    greenFillOp,
+    onReady,
+    runHandoff,
+    scheduleTimer,
+    sheenProgress,
+    whiteDash,
+    whiteFillOp,
+    whiteGlowOp,
+  ]);
 
   const delta = flightDelta ?? computeFlightDelta();
 
-  // Keep backdrop opaque longer during header glide so onboarding content reveals behind landing
-  const backdropOpacity = useHeaderHandoff
-    ? handoff.interpolate({
-        inputRange: [0, 0.22, 0.86, 1],
-        outputRange: [1, 1, 0, 0],
-      })
-    : handoff.interpolate({
-        inputRange: [0, 1],
-        outputRange: [1, 0],
-      });
+  const backdropOpacity = handoff.interpolate({
+    inputRange: [0, 0.24, 0.88, 1],
+    outputRange: [1, 1, 0, 0],
+  });
 
-  const translateX = useHeaderHandoff
-    ? handoff.interpolate({ inputRange: [0, 1], outputRange: [0, delta.dx] })
-    : 0;
+  const translateX = handoff.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, delta.dx],
+  });
 
-  const translateY = useHeaderHandoff
-    ? handoff.interpolate({ inputRange: [0, 1], outputRange: [0, delta.dy] })
-    : 0;
+  const translateY = handoff.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, delta.dy],
+  });
 
-  const cardScale = useHeaderHandoff
-    ? handoff.interpolate({ inputRange: [0, 0.45, 1], outputRange: [1, 0.4, 0.16] })
-    : handoff.interpolate({ inputRange: [0, 1], outputRange: [1, 1.04] });
+  const cardScale = handoff.interpolate({
+    inputRange: [0, 0.45, 1],
+    outputRange: [1, 0.36, 0.14],
+  });
 
-  const cardOpacity = useHeaderHandoff
-    ? handoff.interpolate({ inputRange: [0, 0.08, 0.36, 1], outputRange: [1, 1, 0, 0] })
-    : handoff.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
+  const cardOpacity = handoff.interpolate({
+    inputRange: [0, 0.1, 0.38, 1],
+    outputRange: [1, 1, 0, 0],
+  });
 
   const lockupScale = handoff.interpolate({
     inputRange: [0, 1],
-    outputRange: [1.45, 1],
+    outputRange: [1.3, 1],
   });
 
-  const lockupOpacity = useHeaderHandoff
-    ? handoff.interpolate({ inputRange: [0, 0.08, 0.34, 1], outputRange: [0, 0.25, 1, 1] })
+  const lockupOpacity = handoff.interpolate({
+    inputRange: [0, 0.12, 0.42, 1],
+    outputRange: [0, 0.25, 1, 1],
+  });
+
+  const sheenTranslate = sheenProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-CARD_SIZE * 1.3, CARD_SIZE * 1.3],
+  });
+
+  // In light theme, cross-fade final lockup color cleanly as dark backdrop clears
+  const isLightMode = c.background !== "#0A0A0A";
+  const lightTextOp = isLightMode
+    ? handoff.interpolate({ inputRange: [0, 0.35, 0.78, 1], outputRange: [0, 0, 1, 1] })
     : 0;
 
   return (
@@ -221,6 +356,7 @@ export function AnimatedLaunchSplash({ fontsReady = true, onReady, onFinish }: A
       <StatusBar style="light" />
       <Animated.View style={[styles.backdrop, { opacity: backdropOpacity }]} />
 
+      {/* Center Emblem Card Stage */}
       <Animated.View
         style={[
           styles.centeredSlot,
@@ -230,17 +366,105 @@ export function AnimatedLaunchSplash({ fontsReady = true, onReady, onFinish }: A
           },
         ]}
       >
-        <Image
-          source={LAUNCH_ANIMATION}
-          style={styles.animation}
-          contentFit="contain"
-          autoplay
-          cachePolicy="memory"
-          onLoad={markReady}
-          onError={markReady}
-        />
+        <Animated.View style={[styles.emeraldAura, { opacity: auraOp }]} />
+
+        <LinearGradient
+          colors={["#191D1A", "#101211", "#0C0E0D"]}
+          start={{ x: 0.15, y: 0 }}
+          end={{ x: 0.85, y: 1 }}
+          style={styles.cardSurface}
+        >
+          <View style={styles.emblemBox}>
+            <Svg width={128} height={128} viewBox="0 0 100 100">
+              {/* Outer white L light-trail glow + solid vector fill */}
+              {Platform.OS !== "web" && (
+                <AnimatedPath
+                  d={LENDLOG_PATHS.whiteLStroke}
+                  fill="none"
+                  stroke="#FFFFFF"
+                  strokeWidth={11}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeDasharray={`${WHITE_L_LEN} ${WHITE_L_LEN}`}
+                  strokeDashoffset={whiteDash}
+                  opacity={whiteGlowOp}
+                />
+              )}
+              <AnimatedPath
+                d={LENDLOG_PATHS.whiteLFill}
+                fill="#FFFFFF"
+                opacity={whiteFillOp}
+              />
+
+              {/* Inner emerald L light-trail + solid vector fill */}
+              {Platform.OS !== "web" && (
+                <AnimatedPath
+                  d={LENDLOG_PATHS.greenLStroke}
+                  fill="none"
+                  stroke={LENDLOG_BRAND_GREEN}
+                  strokeWidth={9}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeDasharray={`${GREEN_L_LEN} ${GREEN_L_LEN}`}
+                  strokeDashoffset={greenDash}
+                  opacity={auraOp}
+                />
+              )}
+              <AnimatedPath
+                d={LENDLOG_PATHS.greenLFill}
+                fill={LENDLOG_BRAND_GREEN}
+                opacity={greenFillOp}
+              />
+
+              {/* Stepped ledger bars */}
+              {LENDLOG_PATHS.bars.map((bar, idx) => (
+                <AnimatedPath
+                  key={idx}
+                  d={`M ${bar.x + bar.rx} ${bar.y} h ${bar.width - 2 * bar.rx} a ${bar.rx} ${bar.rx} 0 0 1 0 ${bar.height} h -${bar.width - 2 * bar.rx} a ${bar.rx} ${bar.rx} 0 0 1 0 -${bar.height} Z`}
+                  fill={LENDLOG_BRAND_GREEN}
+                  opacity={barAnims[idx]}
+                />
+              ))}
+            </Svg>
+          </View>
+
+          <Animated.View
+            style={{
+              opacity: cardWordOpacity,
+              transform: [{ translateY: cardWordSlide }],
+            }}
+          >
+            <Text
+              style={[
+                styles.cardWordmark,
+                fontsReady ? { fontFamily: "Inter_700Bold" } : { fontWeight: "700" },
+              ]}
+            >
+              Lend<Text style={{ color: LENDLOG_BRAND_GREEN }}>Log</Text>
+            </Text>
+          </Animated.View>
+
+          {/* Glossy diagonal sheen sweep */}
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.sheenWrap,
+              {
+                transform: [{ translateX: sheenTranslate }, { rotate: "-28deg" }],
+              },
+            ]}
+          >
+            <LinearGradient
+              colors={["rgba(255,255,255,0)", "rgba(255,255,255,0.14)", "rgba(255,255,255,0)"]}
+              start={{ x: 0, y: 0.5 }}
+              end={{ x: 1, y: 0.5 }}
+              style={styles.sheenGrad}
+            />
+          </Animated.View>
+        </LinearGradient>
       </Animated.View>
 
+      {/* Landing Header Lockup (pixel-identical to Home/Onboarding top-left header) */}
       <Animated.View
         onLayout={(e) => {
           const { width, height } = e.nativeEvent.layout;
@@ -254,22 +478,30 @@ export function AnimatedLaunchSplash({ fontsReady = true, onReady, onFinish }: A
         }}
         style={[
           styles.centeredSlot,
-          styles.brandLockup,
           {
             opacity: lockupOpacity,
             transform: [{ translateX }, { translateY }, { scale: lockupScale }],
           },
         ]}
       >
-        <Image source={EXISTING_LENDLOG_LOGO} style={styles.brandIcon} contentFit="cover" />
-        <Text
-          style={[
-            styles.brandText,
-            fontsReady ? { fontFamily: "Inter_700Bold" } : { fontWeight: "700" },
-          ]}
-        >
-          Lend<Text style={styles.brandAccent}>Log</Text>
-        </Text>
+        <LendLogBrandLockup
+          textColor="#F4F4F4"
+          accentColor={LENDLOG_BRAND_GREEN}
+          fontSize={23}
+          iconSize={30}
+          fontsReady={fontsReady}
+        />
+        {isLightMode && (
+          <Animated.View style={[StyleSheet.absoluteFill, { opacity: lightTextOp }]}>
+            <LendLogBrandLockup
+              textColor={c.text}
+              accentColor={c.primary}
+              fontSize={23}
+              iconSize={30}
+              fontsReady={fontsReady}
+            />
+          </Animated.View>
+        )}
       </Animated.View>
     </View>
   );
@@ -292,26 +524,44 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  animation: {
+  emeraldAura: {
+    position: "absolute",
+    width: CARD_SIZE + 28,
+    height: CARD_SIZE + 28,
+    borderRadius: 62,
+    backgroundColor: "rgba(0, 200, 83, 0.08)",
+    shadowColor: "#00C853",
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.35,
+    shadowRadius: 28,
+  },
+  cardSurface: {
     width: CARD_SIZE,
     height: CARD_SIZE,
-  },
-  brandLockup: {
-    flexDirection: "row",
+    borderRadius: 48,
+    borderWidth: 1,
+    borderColor: "#262C28",
     alignItems: "center",
-    gap: 8,
+    justifyContent: "center",
+    paddingVertical: 18,
+    overflow: "hidden",
   },
-  brandIcon: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
+  emblemBox: {
+    marginBottom: 4,
   },
-  brandText: {
-    fontSize: 21,
+  cardWordmark: {
+    fontSize: 23,
     color: "#F4F4F4",
-    letterSpacing: -0.3,
+    letterSpacing: -0.4,
+    includeFontPadding: false,
   },
-  brandAccent: {
-    color: "#00C853",
+  sheenWrap: {
+    position: "absolute",
+    top: -CARD_SIZE * 0.4,
+    bottom: -CARD_SIZE * 0.4,
+    width: 90,
+  },
+  sheenGrad: {
+    flex: 1,
   },
 });
