@@ -7,12 +7,13 @@ import {
 } from "@expo-google-fonts/inter";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
-import React, { useEffect } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
+import { AnimatedLaunchSplash } from "@/components/AnimatedLaunchSplash";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { StorageProvider } from "@/context/StorageContext";
 import { ThemeProvider } from "@/context/ThemeContext";
@@ -48,11 +49,21 @@ export default function RootLayout() {
     Inter_700Bold,
   });
 
+  const [splashReady, setSplashReady] = useState(false);
+  const [splashDone, setSplashDone] = useState(false);
+
+  const handleSplashReady = useCallback(() => setSplashReady(true), []);
+  const handleSplashFinish = useCallback(() => setSplashDone(true), []);
+
   useEffect(() => {
-    if (fontsLoaded || fontError) {
-      SplashScreen.hideAsync();
+    if (!fontsLoaded && !fontError) return;
+    if (splashReady) {
+      SplashScreen.hideAsync().catch(() => {});
+      return;
     }
-  }, [fontsLoaded, fontError]);
+    const fallback = setTimeout(() => setSplashReady(true), 400);
+    return () => clearTimeout(fallback);
+  }, [fontsLoaded, fontError, splashReady]);
 
   if (!fontsLoaded && !fontError) return null;
 
@@ -65,6 +76,12 @@ export default function RootLayout() {
               <KeyboardProvider>
                 <RootLayoutNav />
               </KeyboardProvider>
+              {!splashDone && (
+                <AnimatedLaunchSplash
+                  onReady={handleSplashReady}
+                  onFinish={handleSplashFinish}
+                />
+              )}
             </GestureHandlerRootView>
           </StorageProvider>
         </ThemeProvider>
